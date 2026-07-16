@@ -1,0 +1,28 @@
+# RBAC Validation. Statically checks every Role/ClusterRole this platform
+# renders — both the application chart's own RBAC
+# (helm/sample-service/templates/rbac.yaml) and the cluster add-ons'
+# (monitoring/, security/) — for the specific over-broad grants that turn a
+# single compromised pod into a cluster compromise: wildcard verbs/resources,
+# `secrets` read at cluster scope, and any binding to `cluster-admin`
+# outside the explicit platform-admin allowlist.
+
+rbac-validation:
+  stage: scan
+  extends: [.rules-app-changes, .helm-job, .standard-retry]
+  script:
+    - mkdir -p rendered
+    - |
+      for env in feature dev qa uat staging prod; do
+        helm template helm/sample-service -f "helm/sample-service/values-${env}.yaml" \
+          --set image.repository=placeholder --set image.tag=placeholder \
+          --set externalSecret.irsaRoleArn=arn:aws:iam::000000000000:role/placeholder \
+          --show-only templates/rbac.yaml \
+          > "rendered/${env}-rbac.yaml"
+      done
+    - apk add --no-cache python3 py3-yaml
+    - python3 scripts/validate-rbac.py rendered/*.yaml
+  artifacts:
+    when: always
+    paths:
+      - rendered/
+    expire_in: 30 days

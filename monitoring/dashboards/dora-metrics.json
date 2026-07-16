@@ -1,0 +1,120 @@
+{
+  "title": "DORA Metrics",
+  "uid": "ecp-dora-metrics",
+  "tags": ["enterprise-cicd-platform", "dora"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "time": { "from": "now-90d", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(ecp_deployment_info, environment)",
+        "current": { "text": "prod", "value": "prod" },
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Deployment Frequency (deploys / 7d)",
+      "description": "Elite: on-demand (multiple/day). High: weekly-monthly. Medium: monthly-6mo. Low: <6mo. See docs/dora-metrics.md.",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "ecp:dora_deployment_frequency:count_7d{environment=\"$environment\"}",
+          "legendFormat": "{{ service }}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Lead Time for Changes (p50 / p90, 7d)",
+      "description": "Elite: <1 day. High: 1 day-1 week. Medium: 1 week-1 month. Low: >1 month.",
+      "type": "timeseries",
+      "gridPos": { "h": 6, "w": 9, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "ecp:dora_lead_time_seconds:p50_7d{environment=\"$environment\"}",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "ecp:dora_lead_time_seconds:p90_7d{environment=\"$environment\"}",
+          "legendFormat": "p90"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Change Failure Rate (30d)",
+      "description": "Elite/High: 0-15%. Medium: 16-30%. Low: >30%.",
+      "type": "gauge",
+      "gridPos": { "h": 6, "w": 4, "x": 15, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.15 },
+              { "color": "red", "value": 0.3 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "expr": "ecp:dora_change_failure_rate:ratio_30d{environment=\"$environment\"}" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Mean Time To Recovery (90d avg)",
+      "description": "Elite: <1 hour. High: <1 day. Medium: 1 day-1 week. Low: >1 week.",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 5, "x": 19, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "expr": "ecp:dora_mttr_seconds:avg_90d{environment=\"$environment\"}" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Deployment Frequency Trend (daily, 1d window)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "ecp:dora_deployment_frequency:count_1d{environment=\"$environment\"}",
+          "legendFormat": "{{ service }}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Change Failure Rate Trend (30d rolling)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit" }, "overrides": [] },
+      "targets": [
+        { "expr": "ecp:dora_change_failure_rate:ratio_30d{environment=\"$environment\"}" }
+      ]
+    }
+  ]
+}

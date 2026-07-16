@@ -1,0 +1,48 @@
+{{/*
+Rendered only for a one-off `helm upgrade --install <release>
+./helm/sample-service -f values-<env>.yaml --set migrationJob.enabled=true
+--set migrationJob.runId=$CI_PIPELINE_ID` invocation from
+gitlab/deploy/db-migration-pipeline.yml — a distinct pipeline step that
+runs and completes *before* the application Deployment is upgraded to the
+new image, never as part of the normal app deploy and never automatically
+on pod start (see application/sample-service/README.md's Database
+migrations section). Job specs are immutable, so runId makes every
+invocation's object name unique.
+*/}}
+{{- if .Values.migrationJob.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sample-service.fullname" . }}-migrate-{{ .Values.migrationJob.runId }}
+  labels:
+    {{- include "sample-service.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-migration
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- include "sample-service.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: db-migration
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "sample-service.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            {{- toYaml .Values.migrationJob.command | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "sample-service.fullname" . }}
+            - secretRef:
+                name: {{ include "sample-service.fullname" . }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+{{- end }}

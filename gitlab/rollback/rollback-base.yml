@@ -1,0 +1,17 @@
+# Shared plumbing for every rollback job in this folder — identical AWS
+# auth / kubeconfig chain as gitlab/deploy/deploy-base.yml. Kept as a
+# separate template (rather than importing deploy-base.yml directly) so
+# rollback's blast radius is reasoned about independently: nothing in
+# gitlab/deploy/ needs to change for a rollback template to change, and
+# vice versa.
+
+.rollback-job:
+  extends: [.helm-job, .aws-oidc-auth, .standard-retry]
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+    - apk add --no-cache aws-cli curl bash jq python3
+    - curl -sSfL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v1.31.0/bin/linux/amd64/kubectl" && chmod +x /usr/local/bin/kubectl
+    - aws eks update-kubeconfig --name "ecp-${CI_ENVIRONMENT_NAME}" --region "${AWS_REGION}"
+    - aws ecr get-login-password --region "${AWS_REGION}" | helm registry login --username AWS --password-stdin "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+  variables:
+    RELEASE_NAME: "sample-service"

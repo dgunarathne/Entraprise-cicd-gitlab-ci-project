@@ -1,0 +1,78 @@
+# Stages 23-26: Deploy Development, Smoke Test, Integration Tests,
+# Performance Smoke Test. Stage 27 (DAST) is gitlab/security/dast.yml,
+# needs: smoke-test-dev, and runs in parallel with integration/performance
+# rather than blocking them.
+
+deploy-dev:
+  stage: deploy-dev
+  extends: [.deploy-job]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+    - job: helm-package-push
+      artifacts: true
+  variables:
+    CI_ENVIRONMENT_NAME: dev
+    NAMESPACE: development
+  script:
+    - bash scripts/deploy-rolling.sh "$NAMESPACE" "$RELEASE_NAME" "dev"
+  environment:
+    name: development
+    url: https://sample-service.dev.enterprise-cicd-platform.example.com
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+smoke-test-dev:
+  stage: verify-dev
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["deploy-dev"]
+  image: python:3.12-slim
+  variables:
+    TARGET_URL: https://sample-service.dev.enterprise-cicd-platform.example.com
+  script:
+    - pip install --quiet requests --root-user-action=ignore
+    - python3 scripts/smoke-test.py "$TARGET_URL"
+  environment:
+    name: development
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+integration-test-dev:
+  stage: verify-dev
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["smoke-test-dev"]
+  image: python:3.12-slim
+  variables:
+    TARGET_URL: https://sample-service.dev.enterprise-cicd-platform.example.com
+  script:
+    - pip install --quiet requests pytest --root-user-action=ignore
+    - pytest scripts/integration_tests --target-url="$TARGET_URL" --junitxml=integration-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: integration-report.xml
+  environment:
+    name: development
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+performance-smoke-dev:
+  stage: verify-dev
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["smoke-test-dev"]
+  image:
+    name: grafana/k6:0.55.0
+    entrypoint: [""]
+  variables:
+    TARGET_URL: https://sample-service.dev.enterprise-cicd-platform.example.com
+    K6_VUS: "5"
+    K6_DURATION: "1m"
+  script:
+    - k6 run --vus "$K6_VUS" --duration "$K6_DURATION" --env TARGET_URL="$TARGET_URL" scripts/k6/smoke.js
+  environment:
+    name: development
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'

@@ -1,0 +1,25 @@
+# Stage 22: Helm Package. Packaged and pushed as an OCI artifact to the
+# same ECR registry as the application image (ECR supports OCI Helm charts
+# natively — no separate chart museum/repository to operate). Chart version
+# is bumped to match the app image tag so `helm upgrade --install` always
+# pulls a chart that was packaged against this exact commit, never a stale
+# cached chart version.
+
+helm-package-push:
+  stage: build
+  extends: [.rules-app-changes, .helm-job, .aws-oidc-auth, .standard-retry]
+  needs: ["resolve-build-metadata"]
+  variables:
+    CI_ENVIRONMENT_NAME: "build"
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+    - apk add --no-cache aws-cli curl bash
+    - aws ecr get-login-password --region "${AWS_REGION}" | helm registry login --username AWS --password-stdin "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+  script:
+    - helm lint helm/sample-service --strict
+    - helm package helm/sample-service --version "0.0.0-${IMAGE_TAG}" --app-version "${IMAGE_TAG}" --destination .
+    - helm push "sample-service-0.0.0-${IMAGE_TAG}.tgz" "oci://${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/helm"
+  artifacts:
+    paths:
+      - "sample-service-0.0.0-*.tgz"
+    expire_in: 1 year

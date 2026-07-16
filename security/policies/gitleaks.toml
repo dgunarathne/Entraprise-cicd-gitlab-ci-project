@@ -1,0 +1,25 @@
+# GitLeaks configuration for gitlab/security/secret-detection.yml.
+# Extends GitLeaks' own default ruleset (broad coverage of known secret
+# formats: AWS keys, private keys, common API token shapes) and adds
+# platform-specific allowlisting so known-safe placeholder values in this
+# repository never false-positive.
+
+title = "enterprise-cicd-platform gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholders and examples that are not real secrets"
+regexes = [
+  '''arn:aws:iam::0{12}:role/placeholder''',
+  '''arn:aws:iam::000000000000:role/.*''',
+  '''123456789012\.dkr\.ecr\..*\.amazonaws\.com''',
+  '''sqlite:///.*''',
+  '''changeme''',
+  '''example\.com''',
+]
+paths = [
+  '''.*/tests/.*''',
+  '''.*\.md$''',
+]

@@ -1,0 +1,9 @@
+# Trivy ignore list for gitlab/security/container-scan.yml's
+# trivy-container-scan job. Empty by default — every entry here must be a
+# CVE ID with a comment explaining why it's accepted-risk (upstream has no
+# fix yet, finding is a false positive for our usage, etc.) and a review
+# date. Never add an entry to make a pipeline pass without that
+# justification; that defeats the point of scanning at all.
+#
+# Example (remove once a real waiver is needed):
+# CVE-2024-00000 # false positive: flagged in a build-only dependency not present in the runtime image. Reviewed 2026-01-15, re-review by 2026-04-15.

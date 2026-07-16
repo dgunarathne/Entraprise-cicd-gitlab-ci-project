@@ -1,0 +1,84 @@
+# Database Migration Pipeline. A manual job per environment — never
+# automatic, and never bundled into the same `helm upgrade` as the
+# application Deployment (see
+# application/sample-service/README.md#database-migrations and
+# helm/sample-service/templates/job-migration.yaml for why). Run this
+# before deploying an application version whose migrations it depends on;
+# the deploy jobs above assume the schema is already at the version they
+# expect and will not run migrations themselves.
+#
+# down-migration (Alembic's `downgrade`) is what
+# gitlab/rollback/database-rollback.yml — reachable from the standalone
+# rollback pipeline — invokes via the same Job template with
+# migrationJob.command overridden.
+
+.db-migration-job:
+  extends: [.deploy-job]
+  script:
+    - |
+      helm upgrade --install "$RELEASE_NAME" "$HELM_CHART_REF" --version "$HELM_CHART_VERSION" \
+        --namespace "$NAMESPACE" --create-namespace \
+        -f "helm/sample-service/values-${CI_ENVIRONMENT_NAME}.yaml" \
+        --set image.repository="$IMAGE_REPOSITORY" --set image.tag="$IMAGE_TAG" \
+        --set externalSecret.irsaRoleArn="$EXTERNAL_SECRETS_ROLE_ARN" \
+        --set migrationJob.enabled=true \
+        --set migrationJob.runId="${CI_PIPELINE_ID}" \
+        --reuse-values \
+        --wait --timeout 5m
+    - kubectl wait --for=condition=complete --timeout=300s "job/${RELEASE_NAME}-migrate-${CI_PIPELINE_ID}" -n "$NAMESPACE"
+    - kubectl logs "job/${RELEASE_NAME}-migrate-${CI_PIPELINE_ID}" -n "$NAMESPACE"
+
+migrate-dev:
+  stage: deploy-dev
+  extends: [.db-migration-job]
+  variables: { CI_ENVIRONMENT_NAME: dev, NAMESPACE: development }
+  environment: { name: development, action: access }
+  when: manual
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: manual
+
+migrate-qa:
+  stage: deploy-qa
+  extends: [.db-migration-job]
+  variables: { CI_ENVIRONMENT_NAME: qa, NAMESPACE: qa }
+  environment: { name: qa, action: access }
+  when: manual
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: manual
+
+migrate-uat:
+  stage: deploy-uat
+  extends: [.db-migration-job]
+  variables: { CI_ENVIRONMENT_NAME: uat, NAMESPACE: uat }
+  environment: { name: uat, action: access }
+  when: manual
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+      when: manual
+
+migrate-staging:
+  stage: deploy-staging
+  extends: [.db-migration-job]
+  variables: { CI_ENVIRONMENT_NAME: staging, NAMESPACE: staging }
+  environment: { name: staging, action: access }
+  when: manual
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+      when: manual
+
+migrate-prod:
+  stage: deploy-prod
+  extends: [.db-migration-job]
+  variables: { CI_ENVIRONMENT_NAME: prod, NAMESPACE: production }
+  environment: { name: production, action: access }
+  needs: ["production-approval"]
+  when: manual
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+      when: manual

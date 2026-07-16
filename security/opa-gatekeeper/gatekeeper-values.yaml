@@ -1,0 +1,30 @@
+# hashicorp/gatekeeper Helm values (note: chart is published under the
+# `gatekeeper` repo alias added in gitlab/ci/platform-bootstrap.yml,
+# upstream project open-policy-agent/gatekeeper).
+
+replicas: 3
+
+controllerManager:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 1000m, memory: 512Mi }
+
+audit:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 1000m, memory: 512Mi }
+  # How often the audit controller re-checks existing (already-admitted)
+  # resources against every Constraint — catches drift from anything
+  # applied outside the normal helm upgrade path (break-glass kubectl
+  # apply during an incident, for example).
+  auditInterval: 300
+
+# Namespaces Gatekeeper's admission webhook never evaluates — its own
+# namespace (to avoid a chicken-and-egg failure mode if a Constraint is
+# broken) and kube-system (node/control-plane components this platform
+# doesn't own the manifests for).
+disableValidatingWebhook: false
+validatingWebhookExemptNamespaces: ["gatekeeper-system", "kube-system"]
+
+emitAdmissionEvents: true
+emitAuditEvents: true

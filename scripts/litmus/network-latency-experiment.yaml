@@ -1,0 +1,26 @@
+# LitmusChaos ChaosEngine: injects network latency between sample-service
+# pods and their dependencies (database, OTel Collector) to prove
+# timeouts/retries are configured sanely rather than hanging or cascading.
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: network-latency-sample-service
+  namespace: staging
+spec:
+  appinfo:
+    appns: staging
+    applabel: "app.kubernetes.io/name=sample-service"
+    appkind: deployment
+  engineState: active
+  chaosServiceAccount: litmus-admin
+  experiments:
+    - name: pod-network-latency
+      spec:
+        components:
+          env:
+            - name: TOTAL_CHAOS_DURATION
+              value: "60"
+            - name: NETWORK_LATENCY
+              value: "2000" # milliseconds
+            - name: PODS_AFFECTED_PERCENTAGE
+              value: "50"

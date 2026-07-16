@@ -1,0 +1,64 @@
+# Manual Rollback. Triggered by an on-call engineer via GitLab's "Run
+# pipeline" UI (CI_PIPELINE_SOURCE == "web"), setting two CI/CD variables:
+#   ROLLBACK_ENVIRONMENT = dev | qa | uat | staging | prod
+#   ROLLBACK_REVISION    = a Helm release revision number (see `helm
+#                           history sample-service -n <namespace>`), or
+#                           left empty to roll back one revision.
+# Every environment's job is defined so the operator picks the one
+# matching ROLLBACK_ENVIRONMENT; the others simply don't run
+# (`rules:` gates on the variable match).
+
+.manual-rollback-job:
+  # Note: each concrete job below sets its own `rules:`, which fully
+  # replaces (not merges with) whatever `rules:` this template declared —
+  # that's what makes "only the job matching $ROLLBACK_ENVIRONMENT
+  # appears" work, so this template intentionally declares no `rules:`.
+  extends: [.rollback-job]
+  script:
+    - bash scripts/rollback-helm.sh "$NAMESPACE" "$RELEASE_NAME" "$ROLLBACK_REVISION"
+  allow_failure: false
+
+manual-rollback-dev:
+  stage: deploy-dev
+  extends: [.manual-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: dev, NAMESPACE: development }
+  environment: { name: development, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "dev"'
+      when: manual
+
+manual-rollback-qa:
+  stage: deploy-qa
+  extends: [.manual-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: qa, NAMESPACE: qa }
+  environment: { name: qa, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "qa"'
+      when: manual
+
+manual-rollback-uat:
+  stage: deploy-uat
+  extends: [.manual-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: uat, NAMESPACE: uat }
+  environment: { name: uat, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "uat"'
+      when: manual
+
+manual-rollback-staging:
+  stage: deploy-staging
+  extends: [.manual-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: staging, NAMESPACE: staging }
+  environment: { name: staging, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "staging"'
+      when: manual
+
+manual-rollback-prod:
+  stage: deploy-prod
+  extends: [.manual-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: prod, NAMESPACE: production }
+  environment: { name: production, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "prod"'
+      when: manual

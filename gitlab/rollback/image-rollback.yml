@@ -1,0 +1,62 @@
+# Image Rollback: infrastructure/chart is healthy, but the *image* is bad
+# (e.g. a runtime bug only visible under real traffic that Stage 24-26
+# didn't catch) — re-deploys a prior immutable tag rather than reverting
+# the Helm release, so any values/chart changes since the prior tag was
+# live are *kept*. This is the distinction from Helm Rollback
+# (helm-rollback.yml), which reverts everything (chart, values, and image)
+# to a prior release revision as a single unit.
+#
+# Triggered the same way as manual-rollback.yml: "Run pipeline" (web) with
+#   ROLLBACK_ENVIRONMENT = dev | qa | uat | staging | prod
+#   ROLLBACK_IMAGE_TAG   = the prior immutable tag to redeploy
+
+.image-rollback-job:
+  extends: [.rollback-job]
+  script:
+    - bash scripts/rollback-image.sh "$NAMESPACE" "$RELEASE_NAME" "$CI_ENVIRONMENT_NAME" "$ROLLBACK_IMAGE_TAG"
+  allow_failure: false
+
+image-rollback-dev:
+  stage: deploy-dev
+  extends: [.image-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: dev, NAMESPACE: development }
+  environment: { name: development, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "dev" && $ROLLBACK_TYPE == "image"'
+      when: manual
+
+image-rollback-qa:
+  stage: deploy-qa
+  extends: [.image-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: qa, NAMESPACE: qa }
+  environment: { name: qa, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "qa" && $ROLLBACK_TYPE == "image"'
+      when: manual
+
+image-rollback-uat:
+  stage: deploy-uat
+  extends: [.image-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: uat, NAMESPACE: uat }
+  environment: { name: uat, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "uat" && $ROLLBACK_TYPE == "image"'
+      when: manual
+
+image-rollback-staging:
+  stage: deploy-staging
+  extends: [.image-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: staging, NAMESPACE: staging }
+  environment: { name: staging, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "staging" && $ROLLBACK_TYPE == "image"'
+      when: manual
+
+image-rollback-prod:
+  stage: deploy-prod
+  extends: [.image-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: prod, NAMESPACE: production }
+  environment: { name: production, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "prod" && $ROLLBACK_TYPE == "image"'
+      when: manual

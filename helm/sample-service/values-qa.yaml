@@ -1,0 +1,45 @@
+# QA. Rolling deploys — QA runs functional/regression suites against
+# whatever is currently deployed; a blue-green or canary split would just
+# make "what version am I testing against" ambiguous for the QA team.
+
+environment: qa
+
+deployment:
+  strategy: rolling
+  replicaCount: 2
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  host: sample-service.qa.enterprise-cicd-platform.example.com
+  tls:
+    enabled: true
+    secretName: sample-service-qa-tls
+
+networkPolicy:
+  egressCidr: "10.1.0.0/16" # terraform/environments/qa vpc_cidr
+
+externalSecret:
+  enabled: true
+  secrets:
+    APP_DATABASE_URL: enterprise-cicd-platform/qa/database-credentials
+    APP_THIRD_PARTY_API_KEY: enterprise-cicd-platform/qa/third-party-api-key
+
+cronJob:
+  enabled: true
+  schedule: "0 3 * * *"

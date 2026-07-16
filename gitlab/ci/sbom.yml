@@ -1,0 +1,35 @@
+# Stage 19: SBOM Generation (CycloneDX). Two SBOMs — one for the Python
+# dependency tree, one for the built container image — attached to the
+# pipeline as artifacts and, once signed (see sign.yml), attested against
+# the image in ECR so the SBOM travels with the artifact rather than living
+# only in CI history.
+
+sbom-generate:
+  stage: scan
+  extends: [.rules-app-changes, .python-job, .standard-retry]
+  needs: ["docker-build-push"]
+  script:
+    - pip install --quiet cyclonedx-bom==5.1.1 --root-user-action=ignore
+    - cyclonedx-py requirements requirements.txt -o ../../sbom-dependencies.cdx.json
+  artifacts:
+    paths:
+      - sbom-dependencies.cdx.json
+    expire_in: 1 year
+
+sbom-container:
+  stage: scan
+  extends: [.rules-app-changes, .docker-job, .aws-oidc-auth, .standard-retry]
+  needs: ["docker-build-push"]
+  variables:
+    CI_ENVIRONMENT_NAME: "build"
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+    - apk add --no-cache aws-cli curl
+    - aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+    - curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
+  script:
+    - syft "${IMAGE_REPOSITORY}:${IMAGE_TAG}" -o cyclonedx-json="sbom-container.cdx.json"
+  artifacts:
+    paths:
+      - sbom-container.cdx.json
+    expire_in: 1 year

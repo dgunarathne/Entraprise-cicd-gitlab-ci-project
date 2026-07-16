@@ -1,0 +1,20 @@
+# prometheus-community/prometheus-pushgateway — the landing point for
+# metrics from short-lived processes that Prometheus can't scrape directly:
+# scripts/dora-exporter.py (DORA metrics) and
+# scripts/pipeline-metrics-exporter.py (per-pipeline duration/outcome).
+# Scraped by kube-prometheus-stack via the additionalScrapeConfigs entry in
+# kube-prometheus-stack-values.yaml.
+
+replicaCount: 1
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { cpu: 200m, memory: 128Mi }
+
+persistentVolume:
+  enabled: true
+  storageClass: gp3
+  size: 2Gi
+
+serviceMonitor:
+  enabled: false # scraped via additionalScrapeConfigs instead, to control honor_labels explicitly

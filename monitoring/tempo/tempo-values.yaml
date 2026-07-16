@@ -1,0 +1,41 @@
+# grafana/tempo — trace storage backend for the OpenTelemetry Collector
+# (monitoring/otel/otel-collector-values.yaml). Same S3 backend pattern as
+# Loki (see monitoring/loki/loki-values.yaml).
+
+tempo:
+  storage:
+    trace:
+      backend: s3
+      s3:
+        bucket: enterprise-cicd-platform-tempo-traces
+        region: us-east-1
+  retention: 336h # 14 days
+
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: 1000m, memory: 1Gi }
+
+persistence:
+  enabled: true
+  storageClassName: gp3
+  size: 20Gi
+
+serviceAccount:
+  create: true
+  name: tempo
+  annotations:
+    eks.amazonaws.com/role-arn: "" # IRSA role for S3 access, set via --set at bootstrap time
+
+serviceMonitor:
+  enabled: true
+
+# Accepts OTLP gRPC/HTTP directly from application pods too (not only via
+# the Collector) — belt-and-suspenders during Collector rollouts, since
+# application pods point at the Collector (see
+# application/sample-service/app/otel.py), not Tempo, in steady state.
+traces:
+  otlp:
+    grpc:
+      enabled: true
+    http:
+      enabled: true

@@ -1,0 +1,39 @@
+{{- if and .Values.ingress.enabled (eq .Values.deployment.strategy "canary") .Values.canary.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "sample-service.fullname" . }}-canary
+  labels:
+    {{- include "sample-service.labels" . | nindent 4 }}
+    track: canary
+  annotations:
+    # nginx merges this Ingress with the stable one above because they
+    # share the same host+path: canary-weight% of requests are routed here
+    # instead. Ramped by the pipeline re-running `helm upgrade --set
+    # canary.weight=<n>` (see gitlab/deploy/canary-rollout.yml); no
+    # separate controller or CRD required.
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: {{ .Values.canary.weight | quote }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName | default (printf "%s-tls" (include "sample-service.fullname" .)) }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: {{ .Values.ingress.path }}
+            pathType: {{ .Values.ingress.pathType }}
+            backend:
+              service:
+                name: {{ include "sample-service.fullname" . }}-canary
+                port:
+                  number: {{ .Values.service.port }}
+{{- end }}

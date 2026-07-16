@@ -1,0 +1,59 @@
+# Stages 30-31: UAT Deployment, Approval Gates. UAT deploys automatically
+# on every push to a release/* branch (see docs/branch-strategy.md#release-strategy)
+# — QA/Development are not on this path at all, since by the time a
+# release/* branch exists, the image it's built from has already gone
+# through the full develop-branch verification chain once. The approval
+# gate is a `when: manual` job against the GitLab "uat" Protected
+# Environment (configured for 1 required approver: Product Owner) — the
+# next stage's `needs:` on this job is what makes it an actual gate rather
+# than a formality.
+
+deploy-uat:
+  stage: deploy-uat
+  extends: [.deploy-job]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+    - job: helm-package-push
+      artifacts: true
+  variables:
+    CI_ENVIRONMENT_NAME: uat
+    NAMESPACE: uat
+  script:
+    - bash scripts/deploy-rolling.sh "$NAMESPACE" "$RELEASE_NAME" "uat"
+  environment:
+    name: uat
+    url: https://sample-service.uat.enterprise-cicd-platform.example.com
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+uat-smoke-test:
+  stage: verify-uat
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["deploy-uat"]
+  image: python:3.12-slim
+  variables:
+    TARGET_URL: https://sample-service.uat.enterprise-cicd-platform.example.com
+  script:
+    - pip install --quiet requests --root-user-action=ignore
+    - python3 scripts/smoke-test.py "$TARGET_URL"
+  environment:
+    name: uat
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+uat-approval:
+  stage: approval-uat
+  extends: [.rules-app-changes]
+  needs: ["uat-smoke-test"]
+  image: alpine:3.20
+  script:
+    - echo "UAT sign-off recorded by ${GITLAB_USER_LOGIN} at $(date -u +%FT%TZ)"
+  environment:
+    name: uat
+    action: access
+  when: manual
+  allow_failure: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'

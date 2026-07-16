@@ -1,0 +1,51 @@
+# Ephemeral, per-branch preview environments. Deploys into the *dev*
+# cluster (see helm/sample-service/values-feature.yaml — there is no
+# terraform/environments/feature/), isolated only by namespace.
+
+deploy-feature:
+  stage: deploy-dev
+  extends: [.deploy-job]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+    - job: helm-package-push
+      artifacts: true
+  variables:
+    CI_ENVIRONMENT_NAME: dev # the cluster this deploys into — namespace below is what's actually feature-scoped
+    NAMESPACE: "feature-${CI_COMMIT_REF_SLUG}"
+    RELEASE_NAME: "sample-service-${CI_COMMIT_REF_SLUG}"
+  script:
+    - |
+      bash scripts/render-feature-values.sh "$CI_COMMIT_REF_SLUG" > feature-values.yaml
+    - |
+      helm upgrade --install "$RELEASE_NAME" "$HELM_CHART_REF" --version "$HELM_CHART_VERSION" \
+        --namespace "$NAMESPACE" --create-namespace \
+        -f helm/sample-service/values-feature.yaml -f feature-values.yaml \
+        --set image.repository="$IMAGE_REPOSITORY" --set image.tag="$IMAGE_TAG" \
+        --set externalSecret.irsaRoleArn="$EXTERNAL_SECRETS_ROLE_ARN" \
+        --atomic --wait --timeout 5m
+  environment:
+    name: "feature/${CI_COMMIT_REF_SLUG}"
+    url: "https://sample-service.feature-${CI_COMMIT_REF_SLUG}.dev.enterprise-cicd-platform.example.com"
+    on_stop: stop-feature
+    auto_stop_in: 48 hours
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^(feature|bugfix)\//'
+
+stop-feature:
+  stage: deploy-dev
+  extends: [.deploy-job]
+  variables:
+    CI_ENVIRONMENT_NAME: dev
+    NAMESPACE: "feature-${CI_COMMIT_REF_SLUG}"
+    RELEASE_NAME: "sample-service-${CI_COMMIT_REF_SLUG}"
+  script:
+    - helm uninstall "$RELEASE_NAME" --namespace "$NAMESPACE" --wait || true
+    - kubectl delete namespace "$NAMESPACE" --ignore-not-found
+  environment:
+    name: "feature/${CI_COMMIT_REF_SLUG}"
+    action: stop
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^(feature|bugfix)\//'
+      when: manual
+      allow_failure: true

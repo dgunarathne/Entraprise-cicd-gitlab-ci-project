@@ -1,0 +1,38 @@
+# In-cluster equivalent of
+# security/opa-gatekeeper/conftest-policies/disallow_privileged.rego.
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sdisallowprivileged
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sDisallowPrivileged
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties: {}
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sdisallowprivileged
+
+        violation[{"msg": msg}] {
+        	container := input.review.object.spec.template.spec.containers[_]
+        	container.securityContext.privileged == true
+        	msg := sprintf("container %v must not run privileged", [container.name])
+        }
+
+        violation[{"msg": msg}] {
+        	container := input.review.object.spec.template.spec.containers[_]
+        	container.securityContext.allowPrivilegeEscalation == true
+        	msg := sprintf("container %v must not allow privilege escalation", [container.name])
+        }
+
+        violation[{"msg": msg}] {
+        	container := input.review.object.spec.template.spec.containers[_]
+        	not container.securityContext.runAsNonRoot == true
+        	not input.review.object.spec.template.spec.securityContext.runAsNonRoot == true
+        	msg := sprintf("container %v must set runAsNonRoot: true (at the container or pod level)", [container.name])
+        }

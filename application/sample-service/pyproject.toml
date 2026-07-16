@@ -1,0 +1,46 @@
+[project]
+name = "sample-service"
+version = "0.1.0"
+description = "Reference microservice for the Enterprise EKS CI/CD Platform"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+omit = ["app/otel.py"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+exclude_lines = [
+  "pragma: no cover",
+  "if TYPE_CHECKING:",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S"]
+# S101: assert is expected in pytest. B008: FastAPI's Depends()-as-default is
+# the documented dependency-injection pattern, not a real mutable-default bug.
+ignore = ["S101", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+"migrations/*" = ["I001"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+disallow_untyped_defs = true
+exclude = ["migrations"]
+
+[tool.bandit]
+exclude_dirs = ["tests", "migrations"]

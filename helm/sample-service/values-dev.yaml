@@ -1,0 +1,47 @@
+# Development. Optimized for fast iteration: one replica, no autoscaling
+# floor above 1, rolling deploys (fastest strategy, and dev doesn't need
+# blue-green/canary's extra safety since nothing customer-facing depends
+# on it). image.repository/image.tag and externalSecret.irsaRoleArn are
+# deliberately left unset here — the pipeline supplies them via `--set` at
+# deploy time from `terraform output` and the CI pipeline's own image
+# build, so they're never stale in a committed file.
+
+environment: development
+
+deployment:
+  strategy: rolling
+  replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    cpu: 250m
+    memory: 192Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+
+podDisruptionBudget:
+  enabled: false
+
+ingress:
+  host: sample-service.dev.enterprise-cicd-platform.example.com
+  tls:
+    enabled: true
+    secretName: sample-service-dev-tls
+
+networkPolicy:
+  egressCidr: "10.0.0.0/16" # terraform/environments/dev vpc_cidr
+
+externalSecret:
+  enabled: true
+  secrets:
+    APP_DATABASE_URL: enterprise-cicd-platform/dev/database-credentials
+
+cronJob:
+  enabled: true
+  schedule: "0 3 * * *"

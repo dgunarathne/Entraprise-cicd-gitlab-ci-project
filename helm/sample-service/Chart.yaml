@@ -1,0 +1,25 @@
+apiVersion: v2
+name: sample-service
+description: >-
+  Reference microservice Helm chart for the Enterprise EKS CI/CD Platform.
+  Supports rolling, blue-green, and canary deployment strategies, all driven
+  by `helm upgrade --install` from GitLab CI/CD — no GitOps controller.
+type: application
+
+# This is the chart version (Chart.yaml + templates/ + values*.yaml
+# changes), bumped independently of appVersion. appVersion tracks the
+# application's own semantic version (see docs/branch-strategy.md#tag-strategy)
+# and is overridden per-deploy via `--set image.tag=<git-tag-or-sha>`.
+version: 0.1.0
+appVersion: "0.1.0"
+
+keywords:
+  - fastapi
+  - reference-service
+  - enterprise-cicd-platform
+
+maintainers:
+  - name: Platform Engineering
+    email: platform-eng@example.com
+
+kubeVersion: ">=1.29.0-0"

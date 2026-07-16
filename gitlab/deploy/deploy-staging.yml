@@ -1,0 +1,154 @@
+# Stages 32-34: Staging Deployment, Load Testing (k6), Chaos Engineering
+# (Litmus). Staging is where the canary mechanism itself gets rehearsed —
+# helm/sample-service/values-staging.yaml defaults deployment.strategy to
+# "canary" specifically so this is true (see that file's header comment).
+#
+# Flow: deploy canary at 10% -> smoke-test the canary track directly ->
+# load test (mixed traffic) -> chaos engineering (mixed traffic, resilience
+# under pod/network failure) -> automated canary analysis -> ramp to 50% ->
+# re-analyze -> promote to 100% (canary becomes the new stable). A failure
+# at any analysis step runs gitlab/rollback/automatic-rollback.yml's
+# canary-abort job instead of proceeding.
+
+deploy-staging-canary:
+  stage: deploy-staging
+  extends: [.deploy-job]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+    - job: helm-package-push
+      artifacts: true
+    - job: uat-approval
+  variables:
+    CI_ENVIRONMENT_NAME: staging
+    NAMESPACE: staging
+  script:
+    - bash scripts/canary-deploy.sh "$NAMESPACE" "$RELEASE_NAME" 10
+  environment:
+    name: staging
+    url: https://sample-service.staging.enterprise-cicd-platform.example.com
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+staging-canary-smoke-test:
+  stage: verify-staging
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["deploy-staging-canary"]
+  image: python:3.12-slim
+  variables:
+    TARGET_URL: "http://sample-service-canary.staging.svc.cluster.local"
+  script:
+    - pip install --quiet requests --root-user-action=ignore
+    - python3 scripts/smoke-test.py "$TARGET_URL"
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+load-test-staging:
+  stage: verify-staging
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["staging-canary-smoke-test"]
+  image:
+    name: grafana/k6:0.55.0
+    entrypoint: [""]
+  variables:
+    TARGET_URL: https://sample-service.staging.enterprise-cicd-platform.example.com
+    K6_VUS: "50"
+    K6_DURATION: "5m"
+  script:
+    - k6 run --vus "$K6_VUS" --duration "$K6_DURATION" --env TARGET_URL="$TARGET_URL" --summary-export=k6-summary.json scripts/k6/load.js
+  artifacts:
+    when: always
+    paths:
+      - k6-summary.json
+    expire_in: 30 days
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+chaos-staging:
+  stage: verify-staging
+  extends: [.deploy-job]
+  needs: ["staging-canary-smoke-test"]
+  variables:
+    CI_ENVIRONMENT_NAME: staging
+    NAMESPACE: staging
+  script:
+    - kubectl apply -f scripts/litmus/pod-delete-experiment.yaml -n "$NAMESPACE"
+    - kubectl apply -f scripts/litmus/network-latency-experiment.yaml -n "$NAMESPACE"
+    - bash scripts/litmus/wait-for-chaosresult.sh "$NAMESPACE" pod-delete-sample-service
+    - bash scripts/litmus/wait-for-chaosresult.sh "$NAMESPACE" network-latency-sample-service
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+canary-analysis-1:
+  stage: verify-staging
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["load-test-staging", "chaos-staging"]
+  image: python:3.12-slim
+  variables:
+    PROMETHEUS_URL: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+    CANARY_NAMESPACE: staging
+  script:
+    - pip install --quiet requests --root-user-action=ignore
+    - python3 scripts/canary-analysis.py --prometheus-url "$PROMETHEUS_URL" --namespace "$CANARY_NAMESPACE" --max-error-rate 0.01 --max-p99-latency-ms 500
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+canary-ramp-50:
+  stage: deploy-staging
+  extends: [.deploy-job]
+  needs: ["canary-analysis-1"]
+  variables:
+    CI_ENVIRONMENT_NAME: staging
+    NAMESPACE: staging
+  script:
+    - bash scripts/canary-ramp.sh "$NAMESPACE" "$RELEASE_NAME" 50
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+canary-analysis-2:
+  stage: verify-staging
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["canary-ramp-50"]
+  image: python:3.12-slim
+  variables:
+    PROMETHEUS_URL: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+    CANARY_NAMESPACE: staging
+  script:
+    - pip install --quiet requests --root-user-action=ignore
+    - sleep 120 # let the ramped weight accumulate enough request volume to analyze
+    - python3 scripts/canary-analysis.py --prometheus-url "$PROMETHEUS_URL" --namespace "$CANARY_NAMESPACE" --max-error-rate 0.01 --max-p99-latency-ms 500
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+canary-promote-staging:
+  stage: deploy-staging
+  extends: [.deploy-job]
+  needs: ["canary-analysis-2"]
+  variables:
+    CI_ENVIRONMENT_NAME: staging
+    NAMESPACE: staging
+  script:
+    - bash scripts/canary-promote.sh "$NAMESPACE" "$RELEASE_NAME" "$IMAGE_TAG"
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'

@@ -1,0 +1,65 @@
+# Disaster Recovery Pipeline. Manual only — triggered via "Run pipeline"
+# (web) with DR_CONFIRM=yes and DR_TARGET_ENVIRONMENT set. Two scopes,
+# selected by DR_SCOPE:
+#
+#   DR_SCOPE=infra    Re-applies that environment's Terraform (VPC, EKS,
+#                     IAM/IRSA, Secrets Manager) from scratch — for "the
+#                     cluster itself is gone" scenarios (AZ/region-level
+#                     AWS failure, accidental cluster deletion).
+#   DR_SCOPE=app      Re-deploys the last known-good release (the image tag
+#                     currently recorded as live in that environment, read
+#                     from `helm get values`/history rather than assumed)
+#                     into an already-healthy cluster — for "the
+#                     application is gone but the cluster is fine"
+#                     scenarios (bad manual kubectl delete, namespace
+#                     wiped).
+#
+# Full runbook (decision tree for which scope to pick, RTO/RPO targets,
+# who's authorized to trigger this) lives in runbooks/disaster-recovery.md
+# — this file is the mechanism, not the judgment call.
+
+dr-restore-infra:
+  stage: deploy-prod
+  extends: [.terraform-job, .aws-oidc-auth, .standard-retry]
+  variables:
+    CI_ENVIRONMENT_NAME: "$DR_TARGET_ENVIRONMENT"
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+  script:
+    - |
+      if [ "$DR_CONFIRM" != "yes" ]; then
+        echo "Refusing to run: set DR_CONFIRM=yes on the pipeline run to proceed."
+        exit 1
+      fi
+    - cd "terraform/environments/${DR_TARGET_ENVIRONMENT}"
+    - terraform init -input=false
+    - terraform apply -input=false -auto-approve
+  environment:
+    name: "$DR_TARGET_ENVIRONMENT"
+    action: access
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $DR_SCOPE == "infra"'
+      when: manual
+      allow_failure: false
+
+dr-restore-app:
+  stage: deploy-prod
+  extends: [.deploy-job]
+  variables:
+    CI_ENVIRONMENT_NAME: "$DR_TARGET_ENVIRONMENT"
+    NAMESPACE: "$DR_TARGET_ENVIRONMENT"
+  script:
+    - |
+      if [ "$DR_CONFIRM" != "yes" ]; then
+        echo "Refusing to run: set DR_CONFIRM=yes on the pipeline run to proceed."
+        exit 1
+      fi
+    - bash scripts/dr-restore-app.sh "$NAMESPACE" "$RELEASE_NAME" "$CI_ENVIRONMENT_NAME"
+    - python3 scripts/health-check.py --target-url "$DR_TARGET_URL" --prometheus-url "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090" --namespace "$NAMESPACE" --duration-seconds 120
+  environment:
+    name: "$DR_TARGET_ENVIRONMENT"
+    action: access
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $DR_SCOPE == "app"'
+      when: manual
+      allow_failure: false

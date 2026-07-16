@@ -1,0 +1,126 @@
+# Enterprise CI/CD Platform — root pipeline definition.
+#
+# This file only wires things together: `stages:`, top-level `workflow:`
+# (when a pipeline is created at all), global `variables:`, and the full
+# `include:` list. Every actual job lives under gitlab/ — see
+# docs/pipelines/ for a guided tour and gitlab/README.md (this repo's
+# gitlab/ folder) for the include-by-include breakdown.
+#
+# Required CI/CD variables (configured in GitLab: Settings > CI/CD >
+# Variables, masked, protected-branch-only where noted):
+#   AWS_ACCOUNT_ID              — the single AWS account hosting every environment
+#   SONAR_HOST_URL, SONAR_TOKEN — SonarQube
+#   SLACK_WEBHOOK_URL            — Slack notifications
+#   TEAMS_WEBHOOK_URL             — Microsoft Teams notifications
+#   SMTP_HOST, SMTP_FROM, SMTP_USER, SMTP_PASSWORD, NOTIFY_EMAIL_RECIPIENTS — Email notifications
+#   PROMETHEUS_PUSHGATEWAY_URL     — DORA/pipeline metrics export
+#   GITLAB_API_TOKEN                — project/group access token, read_api scope;
+#                                      CI_JOB_TOKEN cannot list deployments/issues,
+#                                      used by scripts/dora-exporter.py
+#   PAGERDUTY_WEBHOOK_URL             — critical/prod-critical Alertmanager receiver
+
+workflow:
+  rules:
+    # One pipeline per MR (not a duplicate branch-push pipeline for the
+    # same commit), one pipeline per push to a long-lived/release/hotfix
+    # branch, one per tag, and scheduled/manual (web) pipelines for the
+    # DORA exporter and rollback/DR pipelines.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^release\//'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^hotfix\//'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(feature|bugfix)\//'
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+
+variables:
+  AWS_REGION: us-east-1
+  GIT_DEPTH: 1
+  DOCKER_BUILDKIT: "1"
+
+default:
+  interruptible: true
+  timeout: 30 minutes
+
+stages:
+  - platform-bootstrap
+  - validate
+  - test
+  - build
+  - scan
+  - dast
+  - deploy-dev
+  - verify-dev
+  - deploy-qa
+  - verify-qa
+  - deploy-uat
+  - verify-uat
+  - approval-uat
+  - deploy-staging
+  - verify-staging
+  - approval-prod
+  - deploy-prod
+  - verify-prod
+  - release
+  - monitor
+  - notify
+
+include:
+  # Reusable templates — must come first, everything else `extends:` these.
+  - local: gitlab/templates/base.yml
+  - local: gitlab/templates/notify.yml
+
+  # Cluster add-ons — run manually, once per environment, before that
+  # environment's first application deploy.
+  - local: gitlab/ci/platform-bootstrap.yml
+
+  # Stages 1-22: checkout through Helm Package.
+  - local: gitlab/ci/validate.yml
+  - local: gitlab/ci/terraform-pipeline.yml
+  - local: gitlab/ci/test.yml
+  - local: gitlab/ci/build.yml
+  - local: gitlab/ci/docker-build.yml
+  - local: gitlab/ci/sbom.yml
+  - local: gitlab/ci/sign.yml
+  - local: gitlab/ci/helm-package.yml
+
+  # Full security suite (Stages 10-13, 18-20 plus IaC/K8s-manifest/OPA/RBAC).
+  - local: gitlab/security/secret-detection.yml
+  - local: gitlab/security/sast.yml
+  - local: gitlab/security/dependency-scan.yml
+  - local: gitlab/security/license-scan.yml
+  - local: gitlab/security/container-scan.yml
+  - local: gitlab/security/iac-scan.yml
+  - local: gitlab/security/k8s-manifest-scan.yml
+  - local: gitlab/security/opa-validation.yml
+  - local: gitlab/security/rbac-validation.yml
+  - local: gitlab/security/dast.yml
+
+  # Stages 23-38: Development through Production, all three deployment
+  # strategies, and the specialty deploy-adjacent pipelines.
+  - local: gitlab/deploy/deploy-base.yml
+  - local: gitlab/deploy/feature.yml
+  - local: gitlab/deploy/deploy-dev.yml
+  - local: gitlab/deploy/deploy-qa.yml
+  - local: gitlab/deploy/deploy-uat.yml
+  - local: gitlab/deploy/deploy-staging.yml
+  - local: gitlab/deploy/deploy-prod.yml
+  - local: gitlab/deploy/db-migration-pipeline.yml
+  - local: gitlab/deploy/hotfix-pipeline.yml
+  - local: gitlab/deploy/dr-pipeline.yml
+
+  # Rollback pipeline — automatic, manual, image, Helm, emergency, database.
+  - local: gitlab/rollback/rollback-base.yml
+  - local: gitlab/rollback/automatic-rollback.yml
+  - local: gitlab/rollback/manual-rollback.yml
+  - local: gitlab/rollback/image-rollback.yml
+  - local: gitlab/rollback/helm-rollback.yml
+  - local: gitlab/rollback/emergency-rollback.yml
+  - local: gitlab/rollback/database-rollback.yml
+
+  # Release, DORA/pipeline metrics, notifications (Stage 39).
+  - local: gitlab/release/release-pipeline.yml
+  - local: gitlab/monitoring/dora-metrics.yml
+  - local: gitlab/notifications/notifications.yml

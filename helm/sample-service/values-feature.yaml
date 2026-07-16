@@ -1,0 +1,53 @@
+# Feature (ephemeral, per-branch). Deployed into namespace
+# `feature-<slug>` by gitlab/deploy/feature.yml on every push to a
+# feature/* or bugfix/* branch, and torn down (`helm uninstall`) on merge
+# or 48h of inactivity — see docs/branch-strategy.md#developer-workflow.
+#
+# Deliberately reuses the *development* environment's EKS cluster, VPC, and
+# AWS Secrets Manager secrets (there is no terraform/environments/feature/
+# — provisioning a full VPC+EKS cluster per feature branch would be both
+# slow and wasteful for something that lives hours-to-days). Isolation
+# between concurrent feature branches comes from the Kubernetes namespace
+# alone, not separate infrastructure.
+
+environment: feature
+
+deployment:
+  strategy: rolling
+  replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    cpu: 250m
+    memory: 192Mi
+
+autoscaling:
+  enabled: false
+
+podDisruptionBudget:
+  enabled: false
+
+# Host is templated by the pipeline per branch:
+# sample-service.feature-<slug>.dev.enterprise-cicd-platform.example.com
+# (see scripts/render-feature-values.sh, delivered with scripts/).
+ingress:
+  host: ""
+  tls:
+    enabled: true
+    secretName: sample-service-feature-tls
+
+networkPolicy:
+  egressCidr: "10.0.0.0/16" # same VPC as dev — see note above
+
+externalSecret:
+  enabled: true
+  secrets:
+    # Points at dev's secrets, not a feature-specific one — a feature
+    # branch talks to the same (non-production) database as dev.
+    APP_DATABASE_URL: enterprise-cicd-platform/dev/database-credentials
+
+cronJob:
+  enabled: false # short-lived namespace; not worth scheduling housekeeping

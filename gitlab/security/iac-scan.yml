@@ -1,0 +1,41 @@
+# IaC Scan (Checkov) — runs against every Terraform root whenever
+# terraform/** changes, and separately against the rendered Helm output
+# (Checkov also understands Kubernetes manifests) whenever helm/** changes.
+# Complements Kubescape (k8s-manifest-scan.yml), which runs the same
+# rendered manifests through NSA/MITRE-aligned framework checks.
+
+checkov-terraform:
+  stage: scan
+  extends: [.rules-terraform-changes, .standard-retry]
+  image: bridgecrew/checkov:3.2.257
+  script:
+    - checkov --directory terraform/modules --config-file security/policies/checkov.yml
+    - checkov --directory terraform/global --config-file security/policies/checkov.yml
+    - checkov --directory terraform/bootstrap --config-file security/policies/checkov.yml
+    - for env in dev qa uat staging prod; do checkov --directory terraform/environments/$env --config-file security/policies/checkov.yml; done
+  artifacts:
+    when: always
+    paths:
+      - results_json.json
+    expire_in: 30 days
+
+checkov-helm-rendered:
+  stage: scan
+  extends: [.rules-app-changes, .helm-job, .standard-retry]
+  script:
+    - apk add --no-cache python3 py3-pip
+    - pip install --quiet checkov==3.2.257 --break-system-packages
+    - mkdir -p rendered
+    - |
+      for env in feature dev qa uat staging prod; do
+        helm template helm/sample-service -f "helm/sample-service/values-${env}.yaml" \
+          --set image.repository=placeholder --set image.tag=placeholder \
+          --set externalSecret.irsaRoleArn=arn:aws:iam::000000000000:role/placeholder \
+          > "rendered/${env}.yaml"
+      done
+    - checkov --directory rendered --framework kubernetes --config-file security/policies/checkov.yml
+  artifacts:
+    when: always
+    paths:
+      - rendered/
+    expire_in: 30 days

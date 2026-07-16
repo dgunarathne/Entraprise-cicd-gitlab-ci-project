@@ -1,0 +1,28 @@
+{{- if eq .Values.deployment.strategy "blueGreen" }}
+{{- $root := . }}
+{{- range $slot := list "blue" "green" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sample-service.fullname" $root }}-{{ $slot }}
+  labels:
+    {{- include "sample-service.labels" $root | nindent 4 }}
+    slot: {{ $slot }}
+  annotations:
+    enterprise-cicd-platform.io/purpose: >-
+      Direct, always-addressable route to the {{ $slot }} slot regardless of
+      which slot is currently live. Used by scripts/blue-green-cutover.sh to
+      smoke-test the idle slot before flipping the router Service above.
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ $root.Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "sample-service.selectorLabels" $root | nindent 4 }}
+    slot: {{ $slot }}
+{{- end }}
+{{- end }}

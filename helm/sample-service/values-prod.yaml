@@ -1,0 +1,53 @@
+# Production. Blue-green by default — the safest strategy available:
+# cutover and rollback are both a single Service-selector flip (seconds,
+# zero pod churn), never a rolling restart under live traffic. See
+# docs/deployment-strategies.md for why prod and staging deliberately use
+# different strategies (canary is rehearsed in staging; prod's rollback
+# path only needs to be proven for blue-green).
+
+environment: production
+
+deployment:
+  strategy: blueGreen
+  replicaCount: 4
+
+blueGreen:
+  activeSlot: blue
+  idleReplicaCount: 2 # kept warm at meaningful capacity, not just 1 pod, so cutover doesn't cold-start-throttle
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 4
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 60
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 3
+
+ingress:
+  host: sample-service.enterprise-cicd-platform.example.com
+  tls:
+    enabled: true
+    secretName: sample-service-prod-tls
+
+networkPolicy:
+  egressCidr: "10.4.0.0/16" # terraform/environments/prod vpc_cidr
+
+externalSecret:
+  enabled: true
+  secrets:
+    APP_DATABASE_URL: enterprise-cicd-platform/prod/database-credentials
+    APP_THIRD_PARTY_API_KEY: enterprise-cicd-platform/prod/third-party-api-key
+
+cronJob:
+  enabled: true
+  schedule: "0 3 * * *"

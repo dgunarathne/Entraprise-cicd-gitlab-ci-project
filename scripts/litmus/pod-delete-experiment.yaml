@@ -1,0 +1,30 @@
+# LitmusChaos ChaosEngine: kills sample-service pods mid-load-test to
+# prove the Deployment's replica count / PodDisruptionBudget / readiness
+# probes actually recover traffic without operator intervention. Applied
+# by gitlab/deploy/deploy-staging.yml's chaos-staging job, which then
+# polls the resulting ChaosResult via scripts/litmus/wait-for-chaosresult.sh.
+apiVersion: litmuschaos.io/v1alpha1
+kind: ChaosEngine
+metadata:
+  name: pod-delete-sample-service
+  namespace: staging
+spec:
+  appinfo:
+    appns: staging
+    applabel: "app.kubernetes.io/name=sample-service"
+    appkind: deployment
+  engineState: active
+  chaosServiceAccount: litmus-admin
+  experiments:
+    - name: pod-delete
+      spec:
+        components:
+          env:
+            - name: TOTAL_CHAOS_DURATION
+              value: "60"
+            - name: CHAOS_INTERVAL
+              value: "15"
+            - name: FORCE
+              value: "false"
+            - name: PODS_AFFECTED_PERCENTAGE
+              value: "50"

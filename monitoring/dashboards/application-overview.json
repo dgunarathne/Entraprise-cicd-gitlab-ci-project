@@ -1,0 +1,134 @@
+{
+  "title": "sample-service Overview",
+  "uid": "ecp-app-overview",
+  "tags": ["enterprise-cicd-platform", "application"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(http_requests_total{job=\"sample-service\"}, environment)",
+        "current": { "text": "production", "value": "production" },
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Request Rate",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "ecp:http_requests:rate5m{environment=\"$environment\"}",
+          "legendFormat": "{{ status_code }}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Error Ratio (5xx)",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.01 },
+              { "color": "red", "value": 0.05 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [{ "expr": "ecp:http_error_ratio:rate5m{environment=\"$environment\"}" }]
+    },
+    {
+      "id": 3,
+      "title": "Latency Percentiles",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "expr": "ecp:http_request_duration_seconds:p50_5m{environment=\"$environment\"}", "legendFormat": "p50" },
+        { "expr": "ecp:http_request_duration_seconds:p95_5m{environment=\"$environment\"}", "legendFormat": "p95" },
+        { "expr": "ecp:http_request_duration_seconds:p99_5m{environment=\"$environment\"}", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Running Pods",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum(kube_pod_status_phase{namespace=\"$environment\", pod=~\"sample-service.*\", phase=\"Running\"})"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Pod Restarts (1h)",
+      "type": "stat",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"$environment\", pod=~\"sample-service.*\"}[1h]))"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "HPA Current / Max Replicas",
+      "type": "timeseries",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "kube_horizontalpodautoscaler_status_current_replicas{namespace=\"$environment\", horizontalpodautoscaler=\"sample-service\"}",
+          "legendFormat": "current"
+        },
+        {
+          "expr": "kube_horizontalpodautoscaler_spec_max_replicas{namespace=\"$environment\", horizontalpodautoscaler=\"sample-service\"}",
+          "legendFormat": "max"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Trace Exemplars (link to Tempo)",
+      "type": "traces",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 13 },
+      "datasource": { "type": "tempo", "uid": "tempo" },
+      "targets": [{ "queryType": "search", "serviceName": "sample-service" }]
+    }
+  ]
+}

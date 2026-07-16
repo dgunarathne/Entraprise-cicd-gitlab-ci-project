@@ -1,0 +1,48 @@
+# Stage 18: Container Scan (Trivy, Docker Scout). Both scan the exact
+# pushed image by digest (never by mutable tag), and both fail the
+# pipeline on CRITICAL findings — the two engines' vulnerability databases
+# update independently, so running both catches what either one alone
+# might miss for a day or two after disclosure.
+
+trivy-container-scan:
+  stage: scan
+  extends: [.rules-app-changes, .aws-oidc-auth, .standard-retry]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+  variables:
+    CI_ENVIRONMENT_NAME: "build"
+  image:
+    name: aquasec/trivy:0.57.1
+    entrypoint: [""]
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+  script:
+    - |
+      trivy image \
+        --exit-code 1 \
+        --severity CRITICAL,HIGH \
+        --ignorefile security/policies/.trivyignore \
+        --format sarif --output trivy-report.sarif \
+        "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"
+  artifacts:
+    when: always
+    reports:
+      container_scanning: trivy-report.sarif
+    expire_in: 30 days
+
+docker-scout-scan:
+  stage: scan
+  extends: [.rules-app-changes, .docker-job, .aws-oidc-auth, .standard-retry]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+  variables:
+    CI_ENVIRONMENT_NAME: "build"
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+    - apk add --no-cache aws-cli curl
+    - aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+    - curl -sSfL https://raw.githubusercontent.com/docker/scout-cli/main/install.sh | sh -s --
+  script:
+    - docker scout cves "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" --exit-code --only-severity critical,high

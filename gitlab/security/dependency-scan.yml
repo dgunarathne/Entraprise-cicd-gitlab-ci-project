@@ -1,0 +1,18 @@
+# Stage 12: Dependency Scan. pip-audit checks application/sample-service's
+# resolved dependency tree against the PyPI Advisory Database + OSV. Also
+# includes GitLab's managed Dependency Scanning template for a second,
+# independently-maintained source of advisories.
+
+include:
+  - template: Security/Dependency-Scanning.gitlab-ci.yml
+
+pip-audit:
+  stage: scan
+  extends: [.rules-app-changes, .python-job, .standard-retry]
+  script:
+    - pip-audit -r requirements.txt --format=json --output=../../pip-audit-report.json
+  artifacts:
+    when: always
+    paths:
+      - pip-audit-report.json
+    expire_in: 30 days

@@ -1,0 +1,51 @@
+# Staging. Canary by default — this is where the canary mechanism itself
+# gets rehearsed (weight ramp, automated analysis, promote/abort) before
+# production ever uses it, per Stage 33/34 (load testing + chaos
+# engineering run against whichever track is currently live).
+
+environment: staging
+
+deployment:
+  strategy: canary
+  replicaCount: 3
+
+canary:
+  enabled: false # flipped to true by gitlab/deploy/canary-rollout.yml at the start of a rollout
+  weight: 10
+  replicaCount: 1
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 8
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+ingress:
+  host: sample-service.staging.enterprise-cicd-platform.example.com
+  tls:
+    enabled: true
+    secretName: sample-service-staging-tls
+
+networkPolicy:
+  egressCidr: "10.3.0.0/16" # terraform/environments/staging vpc_cidr
+
+externalSecret:
+  enabled: true
+  secrets:
+    APP_DATABASE_URL: enterprise-cicd-platform/staging/database-credentials
+    APP_THIRD_PARTY_API_KEY: enterprise-cicd-platform/staging/third-party-api-key
+
+cronJob:
+  enabled: true
+  schedule: "0 3 * * *"

@@ -1,0 +1,140 @@
+# Stage 39: Notification. One success + one failure job per environment
+# gate, `needs:` on that environment's last verification job so each fires
+# exactly once per deploy attempt — not one job trying to branch on another
+# job's outcome (GitLab doesn't expose that cleanly; two rules-gated jobs
+# is the reliable pattern). Every job sends to all three channels
+# (Slack/Teams/Email) via the shared script fragments in
+# gitlab/templates/notify.yml — never just one, so a channel-specific
+# outage never means "no one was told."
+
+.notify-job:
+  stage: notify
+  extends: [.standard-retry]
+  image: curlimages/curl:8.10.1
+  needs: []
+
+.notify-success:
+  extends: [.notify-job]
+  variables:
+    NOTIFY_COLOR: "2EB67D"
+
+.notify-failure:
+  extends: [.notify-job]
+  variables:
+    NOTIFY_COLOR: "E01E5A"
+
+notify-dev-success:
+  extends: [.notify-success]
+  needs: ["performance-smoke-dev", "dast-zap-baseline"]
+  variables:
+    NOTIFY_TITLE: "Development deploy succeeded"
+    NOTIFY_MESSAGE: "sample-service ${IMAGE_TAG} is live on Development."
+  script:
+    - !reference [.notify-slack-script, script]
+    - !reference [.notify-teams-script, script]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: on_success
+
+notify-dev-failure:
+  extends: [.notify-failure]
+  needs: ["deploy-dev", "smoke-test-dev", "integration-test-dev", "performance-smoke-dev"]
+  variables:
+    NOTIFY_TITLE: "Development deploy FAILED"
+    NOTIFY_MESSAGE: "sample-service ${IMAGE_TAG} failed verification on Development. Automatic rollback engaged."
+  script:
+    - !reference [.notify-slack-script, script]
+    - !reference [.notify-teams-script, script]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: on_failure
+
+notify-qa-success:
+  extends: [.notify-success]
+  needs: ["regression-test-qa"]
+  variables:
+    NOTIFY_TITLE: "QA deploy succeeded"
+    NOTIFY_MESSAGE: "sample-service ${IMAGE_TAG} is live on QA. Regression suite passed."
+  script:
+    - !reference [.notify-slack-script, script]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: on_success
+
+notify-qa-failure:
+  extends: [.notify-failure]
+  needs: ["deploy-qa", "regression-test-qa"]
+  variables:
+    NOTIFY_TITLE: "QA deploy FAILED"
+    NOTIFY_MESSAGE: "sample-service ${IMAGE_TAG} failed on QA. Automatic rollback engaged."
+  script:
+    - !reference [.notify-slack-script, script]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: on_failure
+
+notify-uat-awaiting-approval:
+  extends: [.notify-success]
+  needs: ["uat-smoke-test"]
+  variables:
+    NOTIFY_TITLE: "UAT deploy succeeded — awaiting sign-off"
+    NOTIFY_MESSAGE: "sample-service ${IMAGE_TAG} is live on UAT and passed smoke test. Product Owner approval needed to promote to Staging: ${CI_PIPELINE_URL}"
+  script:
+    - !reference [.notify-slack-script, script]
+    - !reference [.notify-email-script, script]
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+      when: on_success
+
+notify-staging-promoted:
+  extends: [.notify-success]
+  needs: ["canary-promote-staging"]
+  variables:
+    NOTIFY_TITLE: "Staging canary promoted"
+    NOTIFY_MESSAGE: "sample-service ${IMAGE_TAG} is now 100% live on Staging (load test + chaos engineering + canary analysis all passed)."
+  script:
+    - !reference [.notify-slack-script, script]
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+      when: on_success
+
+notify-staging-failure:
+  extends: [.notify-failure]
+  needs: ["canary-analysis-1", "canary-analysis-2"]
+  variables:
+    NOTIFY_TITLE: "Staging canary ABORTED"
+    NOTIFY_MESSAGE: "sample-service ${IMAGE_TAG} failed canary analysis on Staging. Canary track disabled; 100% of traffic remains on the prior stable image."
+  script:
+    - !reference [.notify-slack-script, script]
+    - !reference [.notify-teams-script, script]
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+      when: on_failure
+
+notify-prod-success:
+  extends: [.notify-success]
+  needs: ["prod-rollback-validation"]
+  variables:
+    NOTIFY_TITLE: "🚀 Production deploy succeeded"
+    NOTIFY_MESSAGE: "sample-service ${CI_COMMIT_TAG} is live in Production. Health validation passed; rollback path verified."
+  script:
+    - !reference [.notify-slack-script, script]
+    - !reference [.notify-teams-script, script]
+    - !reference [.notify-email-script, script]
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+      when: on_success
+
+notify-prod-failure:
+  extends: [.notify-failure]
+  needs: ["deploy-prod-idle-slot", "prod-idle-slot-smoke-test", "prod-cutover", "prod-health-validation"]
+  variables:
+    NOTIFY_TITLE: "🚨 Production deploy FAILED"
+    NOTIFY_MESSAGE: "sample-service ${CI_COMMIT_TAG} failed on Production. Automatic rollback to the prior slot engaged: ${CI_PIPELINE_URL}"
+  script:
+    - !reference [.notify-slack-script, script]
+    - !reference [.notify-teams-script, script]
+    - !reference [.notify-email-script, script]
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+      when: on_failure

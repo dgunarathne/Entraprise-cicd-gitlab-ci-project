@@ -1,0 +1,24 @@
+# Stage 16: Build Application. For an interpreted-language service there's
+# no compiled artifact — "build" here means: resolve the immutable image
+# tag every later stage will reuse, and fail fast if it's already been
+# built+scanned+pushed (a re-run must never silently re-tag). The resulting
+# IMAGE_TAG is the single source of truth for every subsequent job.
+
+resolve-build-metadata:
+  stage: build
+  extends: [.rules-app-changes, .standard-retry]
+  image: alpine/git:2.45.2
+  script:
+    - |
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        image_tag="$CI_COMMIT_TAG"
+      else
+        branch_slug=$(echo "$CI_COMMIT_REF_NAME" | tr '/' '-' | tr '[:upper:]' '[:lower:]')
+        image_tag="${branch_slug}-${CI_COMMIT_SHORT_SHA}"
+      fi
+      echo "IMAGE_TAG=$image_tag" >> build.env
+      echo "APP_VERSION=$(grep '^version' application/sample-service/pyproject.toml | head -1 | cut -d'"' -f2)" >> build.env
+      cat build.env
+  artifacts:
+    reports:
+      dotenv: build.env

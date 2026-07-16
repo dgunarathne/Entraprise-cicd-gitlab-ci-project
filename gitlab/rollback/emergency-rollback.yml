@@ -1,0 +1,27 @@
+# Emergency Rollback. Production only, SEV-1 only. Bypasses the standard
+# 2-approver production protected-environment gate by targeting a
+# *different* GitLab environment name ("production-emergency") configured
+# in GitLab with only 1 required approver (any on-call engineer) instead of
+# 2 — the bypass is a GitLab Protected Environment configuration difference,
+# not a lack of any approval at all. Auto-pages the incident channel
+# immediately, before the rollback even completes, so responders are
+# already engaged if it doesn't fully resolve things.
+
+emergency-rollback-prod:
+  stage: deploy-prod
+  extends: [.rollback-job]
+  variables:
+    CI_ENVIRONMENT_NAME: prod
+    NAMESPACE: production
+  script:
+    - bash scripts/notify-incident-channel.sh "SEV-1 emergency rollback of production started by ${GITLAB_USER_LOGIN}"
+    - bash scripts/blue-green-cutover.sh "$NAMESPACE" "$RELEASE_NAME" "$ROLLBACK_TARGET_SLOT"
+    - python3 scripts/health-check.py --target-url "https://sample-service.enterprise-cicd-platform.example.com" --prometheus-url "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090" --namespace production --duration-seconds 60
+    - bash scripts/notify-incident-channel.sh "SEV-1 emergency rollback of production completed. Slot now live: ${ROLLBACK_TARGET_SLOT}"
+  environment:
+    name: production-emergency
+    action: access
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "prod" && $ROLLBACK_TYPE == "emergency"'
+      when: manual
+      allow_failure: false

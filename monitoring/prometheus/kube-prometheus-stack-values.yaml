@@ -1,0 +1,128 @@
+# Helm values for prometheus-community/kube-prometheus-stack — bundles
+# Prometheus, Alertmanager, and Grafana as a single chart. Installed by
+# gitlab/ci/platform-bootstrap.yml's bootstrap-kube-prometheus-stack job.
+#
+# ServiceMonitor/PodMonitor discovery is deliberately NOT restricted to a
+# release-labeled subset (selectorNilUsesHelmValues: false) — every
+# ServiceMonitor cluster-wide is picked up, including the one rendered by
+# helm/sample-service/templates/servicemonitor.yaml in every application
+# namespace, without that chart needing to know this release's Helm
+# release name in advance.
+
+prometheus:
+  prometheusSpec:
+    replicas: 2
+    retention: 30d
+    retentionSize: "45GB"
+    resources:
+      requests: { cpu: 500m, memory: 2Gi }
+      limits: { cpu: 2000m, memory: 4Gi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 100Gi
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    # Scrapes the Pushgateway (DORA + pipeline metrics land here — see
+    # scripts/dora-exporter.py and scripts/pipeline-metrics-exporter.py)
+    # and the DR/emergency-rollback notification path's Alertmanager
+    # webhook receiver, in addition to every auto-discovered ServiceMonitor.
+    additionalScrapeConfigs:
+      - job_name: prometheus-pushgateway
+        honor_labels: true
+        static_configs:
+          - targets: ["prometheus-pushgateway.monitoring.svc.cluster.local:9091"]
+    remoteWrite: []
+    externalLabels:
+      platform: enterprise-cicd-platform
+
+alertmanager:
+  alertmanagerSpec:
+    replicas: 3
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+  # Full routing/receiver config lives in monitoring/alerts/alertmanager-config.yaml
+  # and is applied separately (as a Secret) rather than inlined here, so it
+  # can be reviewed/diffed independently of chart upgrades.
+  config: {}
+
+grafana:
+  enabled: true
+  replicas: 2
+  adminPassword: "" # supplied via --set at bootstrap time from AWS Secrets Manager, never committed
+  persistence:
+    enabled: true
+    storageClassName: gp3
+    size: 10Gi
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      url: http://loki.monitoring.svc.cluster.local:3100
+      access: proxy
+      isDefault: false
+    - name: Tempo
+      type: tempo
+      url: http://tempo.monitoring.svc.cluster.local:3100
+      access: proxy
+      isDefault: false
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: loki
+        tracesToMetrics:
+          datasourceUid: prometheus
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: enterprise-cicd-platform
+          orgId: 1
+          folder: "Enterprise CI/CD Platform"
+          type: file
+          disableDeletion: false
+          editable: false
+          options:
+            path: /var/lib/grafana/dashboards/enterprise-cicd-platform
+  # Every JSON file in monitoring/dashboards/ is mounted here by
+  # gitlab/ci/platform-bootstrap.yml via a ConfigMap-per-dashboard
+  # (kubectl create configmap --from-file, labeled grafana_dashboard=1) —
+  # the sidecar below watches for that label.
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      folder: /var/lib/grafana/dashboards/enterprise-cicd-platform
+    datasources:
+      enabled: true
+
+kubeStateMetrics:
+  enabled: true
+
+nodeExporter:
+  enabled: true
+
+defaultRules:
+  create: true
+  rules:
+    kubernetesApps: true
+    kubernetesResources: true
+    kubernetesStorage: true
+    kubernetesSystem: true
+    node: true
+    kubeApiserver: true
+    kubeScheduler: true
+    kubeControllerManager: true

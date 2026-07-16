@@ -1,0 +1,41 @@
+{{- if .Values.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "sample-service.fullname" . }}
+  labels:
+    {{- include "sample-service.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    {{- if eq .Values.deployment.strategy "blueGreen" }}
+    {{- /* Scales the currently-live slot. Re-rendered automatically the
+    next time activeSlot changes, since that's already a `helm upgrade`. */}}
+    name: {{ include "sample-service.fullname" . }}-{{ .Values.blueGreen.activeSlot }}
+    {{- else }}
+    {{- /* Rolling and canary strategies both autoscale only the primary/
+    stable Deployment — the canary track runs a small fixed replica count
+    for the duration of the rollout, never autoscaled. */}}
+    name: {{ include "sample-service.fullname" . }}
+    {{- end }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    {{- if .Values.autoscaling.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+    {{- end }}
+    {{- if .Values.autoscaling.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetMemoryUtilizationPercentage }}
+    {{- end }}
+{{- end }}

@@ -1,0 +1,35 @@
+# Stage 27: DAST (OWASP ZAP). Runs against the live Development deployment
+# after Stage 24/25 (smoke test + integration tests) have already confirmed
+# the service is healthy — DAST against a broken deployment just produces
+# noise, not findings. Included from gitlab/deploy/deploy-dev.yml's stage
+# sequence, not triggered independently.
+
+dast-zap-baseline:
+  stage: dast
+  extends: [.rules-app-changes, .standard-retry]
+  image:
+    name: ghcr.io/zaproxy/zaproxy:2.15.0
+    entrypoint: [""]
+  needs:
+    - job: smoke-test-dev
+  variables:
+    TARGET_URL: "https://sample-service.dev.enterprise-cicd-platform.example.com"
+  script:
+    - mkdir -p /zap/wrk
+    - |
+      zap-baseline.py \
+        -t "${TARGET_URL}" \
+        -c security/zap/baseline.conf \
+        -r zap-baseline-report.html \
+        -J zap-baseline-report.json \
+        -I
+    - cp /zap/wrk/zap-baseline-report.* .
+  artifacts:
+    when: always
+    paths:
+      - zap-baseline-report.html
+      - zap-baseline-report.json
+    expire_in: 30 days
+  environment:
+    name: development
+    action: access

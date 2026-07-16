@@ -1,0 +1,29 @@
+# Shared plumbing every deploy job in this folder extends. Nothing here
+# runs on its own.
+#
+# The full chain a deploy job walks: assume the environment's CI deploy
+# role via OIDC (.aws-oidc-auth) -> generate a kubeconfig for that
+# environment's EKS cluster -> log Helm into the same ECR registry the
+# chart was pushed to (gitlab/ci/helm-package.yml) -> hand off to one of
+# scripts/deploy-*.sh, which is the only place that actually calls `helm
+# upgrade --install`. Every environment goes through this same chain;
+# what differs per environment is only which script (rolling vs
+# blue-green vs canary) and which values-<env>.yaml.
+
+.deploy-job:
+  extends: [.helm-job, .aws-oidc-auth, .standard-retry]
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+    - apk add --no-cache aws-cli curl bash jq python3
+    - curl -sSfL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v1.31.0/bin/linux/amd64/kubectl" && chmod +x /usr/local/bin/kubectl
+    - aws eks update-kubeconfig --name "ecp-${CI_ENVIRONMENT_NAME}" --region "${AWS_REGION}"
+    - aws ecr get-login-password --region "${AWS_REGION}" | helm registry login --username AWS --password-stdin "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+  variables:
+    HELM_CHART_REF: "oci://${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/helm/sample-service"
+    HELM_CHART_VERSION: "0.0.0-${IMAGE_TAG}"
+    RELEASE_NAME: "sample-service"
+    # Predictable by naming convention (see terraform/modules/iam-irsa and
+    # terraform/environments/<env>/main.tf's module.external_secrets_irsa)
+    # rather than read from `terraform output` — a deploy job needs no
+    # Terraform state access at all this way.
+    EXTERNAL_SECRETS_ROLE_ARN: "arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecp-${CI_ENVIRONMENT_NAME}-external-secrets"

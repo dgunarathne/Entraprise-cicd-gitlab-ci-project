@@ -1,0 +1,87 @@
+# PrometheusRule (recording rules) for the four DORA metrics. Applied by
+# gitlab/ci/platform-bootstrap.yml's bootstrap-kube-prometheus-stack job
+# (`kubectl apply -f monitoring/recording-rules/`).
+#
+# Raw input metrics (pushed by scripts/dora-exporter.py to the Pushgateway
+# — see monitoring/prometheus/pushgateway-values.yaml — on a schedule via
+# gitlab/monitoring/dora-metrics.yml):
+#
+#   ecp_deployment_info{environment, service, deployment_id, status} = 1
+#     One series per deployment event (status="success"|"failed"), grouped
+#     by deployment_id so Pushgateway keeps every event as a distinct
+#     series rather than overwriting the previous one.
+#
+#   ecp_deployment_lead_time_seconds{environment, service, deployment_id}
+#     Time from the merge commit landing on the deploying branch to that
+#     deployment completing, computed by the exporter from the GitLab API
+#     (MR merge timestamp -> deployment finished_at).
+#
+#   ecp_incident_duration_seconds{environment, severity, incident_id}
+#     Time from incident opened to incident resolved, computed from
+#     GitLab Issues labeled `incident` (opened_at -> closed_at).
+#
+# Full metric definitions and the reasoning behind each formula:
+# docs/dora-metrics.md.
+
+groups:
+  - name: dora-deployment-frequency
+    interval: 5m
+    rules:
+      # Deployment Frequency: how often code successfully reaches
+      # Production. `count_over_time` on a Pushgateway-sourced gauge counts
+      # every scrape that observed the series, not every deployment — the
+      # exporter runs frequently enough (every 15m, well under the 5m
+      # scrape interval's own retention) that in practice each distinct
+      # deployment_id contributes to exactly one interval's count, but see
+      # docs/dora-metrics.md for the full caveat and why deployment_id
+      # grouping is what makes this correct.
+      - record: ecp:dora_deployment_frequency:count_1d
+        expr: |
+          count(count_over_time(ecp_deployment_info{status="success"}[1d])) by (environment, service)
+
+      - record: ecp:dora_deployment_frequency:count_7d
+        expr: |
+          count(count_over_time(ecp_deployment_info{status="success"}[7d])) by (environment, service)
+
+  - name: dora-lead-time
+    interval: 5m
+    rules:
+      # Lead Time for Changes: median and p90 time from commit to
+      # Production deployment, over a rolling 7-day window.
+      - record: ecp:dora_lead_time_seconds:p50_7d
+        expr: |
+          quantile_over_time(0.5, ecp_deployment_lead_time_seconds{environment="prod"}[7d])
+        labels:
+          environment: prod
+
+      - record: ecp:dora_lead_time_seconds:p90_7d
+        expr: |
+          quantile_over_time(0.9, ecp_deployment_lead_time_seconds{environment="prod"}[7d])
+        labels:
+          environment: prod
+
+  - name: dora-change-failure-rate
+    interval: 5m
+    rules:
+      # Change Failure Rate: what fraction of Production deployments
+      # either failed outright or required a rollback within 1h — the
+      # exporter marks status="failed" for both cases, since from a DORA
+      # standpoint a deploy that shipped and then had to be rolled back is
+      # exactly as much "a change that failed" as one that never went live.
+      - record: ecp:dora_change_failure_rate:ratio_30d
+        expr: |
+          sum(count_over_time(ecp_deployment_info{environment="prod", status="failed"}[30d]))
+          /
+          sum(count_over_time(ecp_deployment_info{environment="prod"}[30d]))
+
+  - name: dora-mttr
+    interval: 5m
+    rules:
+      # Mean Time To Recovery: average time from a Production incident
+      # opening to its resolution, over a rolling 90-day window (DORA's
+      # own reference window — 30d is too volatile for MTTR specifically,
+      # since Production incidents are rare enough that a 30d window can
+      # have zero or one data point).
+      - record: ecp:dora_mttr_seconds:avg_90d
+        expr: |
+          avg_over_time(ecp_incident_duration_seconds{environment="prod"}[90d])

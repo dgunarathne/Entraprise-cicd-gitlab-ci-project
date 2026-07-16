@@ -1,0 +1,54 @@
+# Reusable notification senders. Actual notification *jobs* (which stage
+# they run in, which events trigger them) live in gitlab/notifications/ —
+# this file only holds the curl/script fragments those jobs `!reference`,
+# so the Slack/Teams/Email payload format is defined exactly once.
+
+.notify-slack-script:
+  script:
+    - |
+      curl -sf -X POST "${SLACK_WEBHOOK_URL}" \
+        -H 'Content-Type: application/json' \
+        -d @- <<EOF
+      {
+        "text": "${NOTIFY_TITLE}",
+        "blocks": [
+          {
+            "type": "section",
+            "text": {
+              "type": "mrkdwn",
+              "text": "*${NOTIFY_TITLE}*\n${NOTIFY_MESSAGE}\n<${CI_PIPELINE_URL}|View pipeline>"
+            }
+          }
+        ]
+      }
+      EOF
+
+.notify-teams-script:
+  script:
+    - |
+      curl -sf -X POST "${TEAMS_WEBHOOK_URL}" \
+        -H 'Content-Type: application/json' \
+        -d @- <<EOF
+      {
+        "@type": "MessageCard",
+        "@context": "http://schema.org/extensions",
+        "themeColor": "${NOTIFY_COLOR:-0076D7}",
+        "title": "${NOTIFY_TITLE}",
+        "text": "${NOTIFY_MESSAGE}",
+        "potentialAction": [{
+          "@type": "OpenUri",
+          "name": "View pipeline",
+          "targets": [{ "os": "default", "uri": "${CI_PIPELINE_URL}" }]
+        }]
+      }
+      EOF
+
+.notify-email-script:
+  script:
+    - |
+      curl -sf --url "smtps://${SMTP_HOST}:465" \
+        --ssl-reqd \
+        --mail-from "${SMTP_FROM}" \
+        --mail-rcpt "${NOTIFY_EMAIL_RECIPIENTS}" \
+        --user "${SMTP_USER}:${SMTP_PASSWORD}" \
+        -T <(printf 'Subject: %s\r\n\r\n%s\r\n\r\nPipeline: %s\r\n' "${NOTIFY_TITLE}" "${NOTIFY_MESSAGE}" "${CI_PIPELINE_URL}")

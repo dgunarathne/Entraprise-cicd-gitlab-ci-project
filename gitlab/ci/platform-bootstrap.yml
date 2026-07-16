@@ -1,0 +1,131 @@
+# Platform Bootstrap. Installs every cluster add-on this platform depends
+# on — none of them are Terraform resources (see terraform/README.md's
+# "What Terraform does not manage") — via `helm upgrade --install` from
+# public/community Helm repositories, using the values files under
+# monitoring/ and security/opa-gatekeeper/. Manual, per-environment, run
+# once when an environment's cluster is first stood up and again whenever
+# an add-on's values file changes; never on every application deploy.
+#
+# Uses the ecp-platform-admin role (terraform/global/main.tf), not any
+# per-environment ecp-ci-deploy-<env> role — installing a CRD/ClusterRole
+# needs broader access than the namespace-scoped app deploy roles grant.
+# Its OIDC trust is scoped to a GitLab environment named "platform-<env>"
+# specifically so it's never reachable via the same
+# "$CI_ENVIRONMENT_NAME == <env>" rules the app deploy jobs use.
+#
+# Triggered via "Run pipeline" (web) with BOOTSTRAP_TARGET set to the
+# environment to bootstrap — each job below only appears for the matching
+# environment, same pattern as gitlab/rollback/manual-rollback.yml.
+
+.platform-bootstrap-job:
+  stage: platform-bootstrap
+  extends: [.helm-job, .aws-oidc-auth, .standard-retry]
+  before_script:
+    - !reference [.aws-oidc-auth, before_script]
+    - apk add --no-cache aws-cli curl bash
+    - curl -sSfL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v1.31.0/bin/linux/amd64/kubectl" && chmod +x /usr/local/bin/kubectl
+    - aws eks update-kubeconfig --name "ecp-${TARGET_ENVIRONMENT}" --region "${AWS_REGION}"
+    - helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+    - helm repo add jetstack https://charts.jetstack.io
+    - helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+    - helm repo add grafana https://grafana.github.io/helm-charts
+    - helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+    - helm repo add hashicorp https://helm.releases.hashicorp.com
+    - helm repo add external-secrets https://charts.external-secrets.io
+    - helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts
+    - helm repo update
+  variables:
+    CI_ENVIRONMENT_NAME: "platform-${TARGET_ENVIRONMENT}"
+  environment:
+    name: "platform-${TARGET_ENVIRONMENT}"
+    action: access
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $BOOTSTRAP_TARGET == $TARGET_ENVIRONMENT'
+      when: manual
+      allow_failure: false
+
+bootstrap-ingress-nginx:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx --version 4.11.3 \
+        --namespace ingress-nginx --create-namespace \
+        --set controller.metrics.enabled=true \
+        --set controller.metrics.serviceMonitor.enabled=true
+
+bootstrap-cert-manager:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install cert-manager jetstack/cert-manager --version v1.16.2 \
+        --namespace cert-manager --create-namespace --set crds.enabled=true
+
+bootstrap-kube-prometheus-stack:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+        --version 66.2.1 --namespace monitoring --create-namespace \
+        -f monitoring/prometheus/kube-prometheus-stack-values.yaml
+    - |
+      for f in monitoring/alerts/*.yaml monitoring/recording-rules/*.yaml; do
+        kubectl apply -f "$f" -n monitoring
+      done
+
+bootstrap-pushgateway:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install prometheus-pushgateway prometheus-community/prometheus-pushgateway \
+        --version 2.13.0 --namespace monitoring --create-namespace \
+        -f monitoring/prometheus/pushgateway-values.yaml
+
+bootstrap-loki:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install loki grafana/loki --version 6.16.0 \
+        --namespace monitoring --create-namespace -f monitoring/loki/loki-values.yaml
+    - |
+      helm upgrade --install promtail grafana/promtail --version 6.16.6 \
+        --namespace monitoring --create-namespace -f monitoring/loki/promtail-values.yaml
+
+bootstrap-tempo:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install tempo grafana/tempo --version 1.13.1 \
+        --namespace monitoring --create-namespace -f monitoring/tempo/tempo-values.yaml
+
+bootstrap-otel-collector:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install otel-collector open-telemetry/opentelemetry-collector \
+        --version 0.108.0 --namespace observability --create-namespace \
+        -f monitoring/otel/otel-collector-values.yaml
+
+bootstrap-vault:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install vault hashicorp/vault --version 0.29.1 \
+        --namespace vault --create-namespace -f security/vault/vault-values.yaml
+
+bootstrap-external-secrets:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install external-secrets external-secrets/external-secrets \
+        --version 0.10.4 --namespace external-secrets --create-namespace \
+        --set installCRDs=true
+
+bootstrap-opa-gatekeeper:
+  extends: [.platform-bootstrap-job]
+  script:
+    - |
+      helm upgrade --install gatekeeper gatekeeper/gatekeeper --version 3.17.1 \
+        --namespace gatekeeper-system --create-namespace \
+        -f security/opa-gatekeeper/gatekeeper-values.yaml
+    - kubectl apply -f security/opa-gatekeeper/constrainttemplates/
+    - kubectl apply -f security/opa-gatekeeper/constraints/

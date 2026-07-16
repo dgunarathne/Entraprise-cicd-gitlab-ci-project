@@ -1,0 +1,61 @@
+# hashicorp/vault Helm values. Raft integrated storage (no external
+# Consul dependency), Shamir seal (manual unseal after any full restart —
+# see runbooks/vault-unseal.md for the procedure and who holds the key
+# shares). Handles dynamic secrets / PKI issuance; AWS Secrets Manager
+# remains the source of truth for static application secrets (database
+# credentials, third-party API keys — see terraform/modules/secrets-manager)
+# synced in by External Secrets Operator. The two are complementary, not
+# redundant: ESO->Secrets Manager is what application pods actually read
+# from; Vault is what platform/security tooling uses for short-lived
+# credentials and certificate issuance.
+
+server:
+  ha:
+    enabled: true
+    replicas: 3
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = true
+
+        listener "tcp" {
+          tls_disable = 1
+          address = "[::]:8200"
+          cluster_address = "[::]:8201"
+        }
+
+        storage "raft" {
+          path = "/vault/data"
+        }
+
+        service_registration "kubernetes" {}
+
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: 1000m, memory: 1Gi }
+
+  dataStorage:
+    enabled: true
+    storageClass: gp3
+    size: 10Gi
+
+  auditStorage:
+    enabled: true
+    storageClass: gp3
+    size: 10Gi
+
+ui:
+  enabled: true
+  serviceType: ClusterIP
+
+injector:
+  enabled: true
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 250m, memory: 256Mi }
+
+serverTelemetry:
+  serviceMonitor:
+    enabled: true

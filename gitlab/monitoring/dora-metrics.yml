@@ -1,0 +1,51 @@
+# DORA Metrics collection. Runs on a schedule (configure a GitLab Pipeline
+# Schedule hitting this job every 15 minutes — see
+# docs/dora-metrics.md#implementation), independent of any code-change
+# pipeline, so metrics keep flowing even on days with zero commits.
+# scripts/dora-exporter.py queries the GitLab API for deployment/MR/incident
+# events and pushes them to Prometheus Pushgateway; monitoring/prometheus/
+# scrapes the Pushgateway, and monitoring/dashboards/dora-metrics.json
+# visualizes what lands there. Full metric definitions in docs/dora-metrics.md.
+#
+# Deliberately does not extend .python-job: that template's before_script
+# `cd`s into application/sample-service (to install the app's own dev
+# deps), which these jobs have no use for and whose working directory
+# would break the plain `scripts/...` paths below.
+
+dora-metrics-export:
+  stage: monitor
+  extends: [.standard-retry]
+  image: python:3.12-slim
+  before_script:
+    - pip install --quiet requests python-gitlab prometheus-client --root-user-action=ignore
+  script:
+    - |
+      python3 scripts/dora-exporter.py \
+        --gitlab-url "$CI_SERVER_URL" \
+        --project-id "$CI_PROJECT_ID" \
+        --pushgateway-url "$PROMETHEUS_PUSHGATEWAY_URL" \
+        --lookback-hours 4
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TYPE == "dora-metrics"'
+
+pipeline-metrics-export:
+  stage: monitor
+  extends: [.standard-retry]
+  image: python:3.12-slim
+  needs: []
+  before_script:
+    - pip install --quiet requests prometheus-client --root-user-action=ignore
+  script:
+    - |
+      python3 scripts/pipeline-metrics-exporter.py \
+        --pushgateway-url "$PROMETHEUS_PUSHGATEWAY_URL" \
+        --pipeline-id "$CI_PIPELINE_ID" \
+        --pipeline-source "$CI_PIPELINE_SOURCE" \
+        --ref "$CI_COMMIT_REF_NAME" \
+        --status "$CI_JOB_STATUS"
+  # Deliberately not extending .rules-every-pipeline: this must record the
+  # pipeline's outcome even when earlier stages failed, which requires
+  # `when: always` set per-rule (a job using `rules:` cannot also set a
+  # top-level `when:`).
+  rules:
+    - when: always

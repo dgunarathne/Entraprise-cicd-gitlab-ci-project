@@ -1,0 +1,24 @@
+{{ .Chart.Name }} ({{ .Values.environment }}) — release {{ .Release.Name }}, revision {{ .Release.Revision }}
+
+Strategy: {{ .Values.deployment.strategy }}
+{{- if eq .Values.deployment.strategy "blueGreen" }}
+Active slot: {{ .Values.blueGreen.activeSlot }}
+{{- else if eq .Values.deployment.strategy "canary" }}
+Canary enabled: {{ .Values.canary.enabled }} (weight: {{ .Values.canary.weight }}%)
+{{- end }}
+
+Check rollout status:
+{{- if eq .Values.deployment.strategy "blueGreen" }}
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "sample-service.fullname" . }}-{{ .Values.blueGreen.activeSlot }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "sample-service.fullname" . }}
+{{- end }}
+
+{{- if .Values.ingress.enabled }}
+
+Application URL:
+  https://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
+{{- end }}
+
+Rollback this release to the previous revision:
+  helm rollback {{ .Release.Name }} -n {{ .Release.Namespace }}

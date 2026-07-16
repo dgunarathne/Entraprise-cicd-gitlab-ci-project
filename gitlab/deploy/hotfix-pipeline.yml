@@ -1,0 +1,92 @@
+# Hotfix Pipeline. hotfix/* branches already run the full build+security
+# chain (gitlab/ci/, gitlab/security/) via .rules-every-pipeline /
+# .rules-app-changes — those rules already match hotfix/* branches, so
+# nothing is skipped there. What a hotfix skips is Dev/QA/UAT: it deploys
+# straight to Staging for a fast smoke+regression pass, then Production,
+# with a single time-boxed approver instead of the standard 2 (see
+# docs/branch-strategy.md#hotfix-strategy).
+#
+# Deliberately uses the rolling strategy in Staging (not the canary this
+# environment normally defaults to) — a hotfix needs its fix live
+# everywhere fast, not gradually ramped, and it's already gone through
+# the same security/test gates as any other change.
+
+hotfix-deploy-staging:
+  stage: deploy-staging
+  extends: [.deploy-job]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+    - job: helm-package-push
+      artifacts: true
+  variables:
+    CI_ENVIRONMENT_NAME: staging
+    NAMESPACE: staging
+  script:
+    - |
+      helm upgrade --install "$RELEASE_NAME" "$HELM_CHART_REF" --version "$HELM_CHART_VERSION" \
+        --namespace "$NAMESPACE" --create-namespace \
+        -f helm/sample-service/values-staging.yaml \
+        --set deployment.strategy=rolling \
+        --set image.repository="$IMAGE_REPOSITORY" --set image.tag="$IMAGE_TAG" \
+        --set externalSecret.irsaRoleArn="$EXTERNAL_SECRETS_ROLE_ARN" \
+        --atomic --wait --timeout 5m
+  environment:
+    name: staging
+    url: https://sample-service.staging.enterprise-cicd-platform.example.com
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^hotfix\//'
+
+hotfix-staging-smoke-test:
+  stage: verify-staging
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["hotfix-deploy-staging"]
+  image: python:3.12-slim
+  variables:
+    TARGET_URL: https://sample-service.staging.enterprise-cicd-platform.example.com
+  script:
+    - pip install --quiet requests --root-user-action=ignore
+    - python3 scripts/smoke-test.py "$TARGET_URL"
+  environment:
+    name: staging
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^hotfix\//'
+
+# Configure the "production-hotfix" Protected Environment in GitLab with 1
+# required approver (any CAB member, not both) — this is the "reduced from
+# 2, time-boxed to 1 hour" referenced in docs/branch-strategy.md. The
+# 1-hour box itself is a process control (documented in
+# runbooks/incident-response.md), not something GitLab YAML enforces.
+hotfix-approval:
+  stage: approval-prod
+  extends: [.rules-app-changes]
+  needs: ["hotfix-staging-smoke-test"]
+  image: alpine:3.20
+  script:
+    - echo "Hotfix approved by ${GITLAB_USER_LOGIN} at $(date -u +%FT%TZ)"
+  environment:
+    name: production-hotfix
+    action: access
+  when: manual
+  allow_failure: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^hotfix\//'
+
+hotfix-deploy-prod:
+  stage: deploy-prod
+  extends: [.deploy-job]
+  needs: ["hotfix-approval"]
+  variables:
+    CI_ENVIRONMENT_NAME: prod
+    NAMESPACE: production
+  script:
+    - bash scripts/blue-green-deploy.sh "$NAMESPACE" "$RELEASE_NAME" > slot.env
+    - source slot.env
+    - python3 scripts/smoke-test.py "http://${RELEASE_NAME}-${IDLE_SLOT}.production.svc.cluster.local"
+    - bash scripts/blue-green-cutover.sh "$NAMESPACE" "$RELEASE_NAME" "$IDLE_SLOT"
+  environment:
+    name: production
+    url: https://sample-service.enterprise-cicd-platform.example.com
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^hotfix\//'

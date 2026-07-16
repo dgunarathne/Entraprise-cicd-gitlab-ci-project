@@ -1,0 +1,186 @@
+# Base defaults, shared across every environment. Each values-<env>.yaml
+# overrides only what actually differs for that environment (replica
+# counts, resource limits, ingress host, strategy) — everything else is
+# inherited from here so a diff between two environments' values files is
+# exactly the set of things that are actually different between them.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Set by the pipeline via `--set environment=<env>`, never hardcoded in a
+# values-<env>.yaml — this is what stamps the `environment:` label onto
+# every resource and is read by the app itself as APP_ENVIRONMENT.
+environment: development
+
+image:
+  repository: ""      # set via --set image.repository=<ecr-url> from terraform output at deploy time
+  tag: ""              # set via --set image.tag=<git-sha-or-tag> — never left to default to "latest"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# ------------------------------------------------------------------------------
+# Deployment strategy: "rolling" | "blueGreen" | "canary"
+# See docs/deployment-strategies.md (delivered with docs/) for the full
+# rationale. Every environment sets an explicit default in its own
+# values-<env>.yaml; the pipeline can override per-deploy with
+# `--set deployment.strategy=<x>` when rehearsing a different strategy.
+# ------------------------------------------------------------------------------
+deployment:
+  strategy: rolling
+  replicaCount: 2
+  rolling:
+    maxUnavailable: 25%
+    maxSurge: 25%
+
+blueGreen:
+  # Which slot currently receives production traffic. Flipped by
+  # scripts/blue-green-cutover.sh (via `helm upgrade --set
+  # blueGreen.activeSlot=...`) after the idle slot passes its smoke test.
+  activeSlot: blue
+  # The idle slot is kept running (not scaled to zero) so cutover and
+  # rollback are both instant traffic-routing changes, never a cold start.
+  idleReplicaCount: 1
+  # Each slot persists its own image tag so a deploy can update the *idle*
+  # slot's Deployment (`--set blueGreen.green.imageTag=<new>`) without
+  # touching the live slot. Empty defaults to .Values.image.tag, so a
+  # first-ever install renders both slots identically.
+  blue:
+    imageTag: ""
+  green:
+    imageTag: ""
+
+canary:
+  enabled: false
+  weight: 10 # percentage of traffic routed to the canary track via nginx.ingress.kubernetes.io/canary-weight
+  replicaCount: 1
+  # The candidate version under test. Empty defaults to .Values.image.tag.
+  # A canary rollout sets this to the new tag while leaving image.tag (the
+  # stable track) pointed at the current production image.
+  imageTag: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+
+serviceAccount:
+  create: true
+  name: ""
+  # Populated per-environment from `terraform output external_secrets_irsa_role_arn`
+  # — wait, that role is for External Secrets specifically; the app's own
+  # ServiceAccount typically needs no AWS permissions at all (it talks to
+  # Postgres and reads its config from a k8s Secret, never calling AWS APIs
+  # directly), so this is usually left empty. Present here so an
+  # environment that *does* need AWS access (e.g. writing to an S3 bucket)
+  # can set it without a chart change.
+  eksRoleArn: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+probes:
+  liveness:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  enabled: true
+  className: nginx
+  host: ""             # set per-environment, e.g. sample-service.dev.enterprise-cicd-platform.example.com
+  path: /
+  pathType: Prefix
+  tls:
+    enabled: true
+    secretName: ""      # set per-environment; provisioned by cert-manager
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  ingressControllerNamespace: ingress-nginx
+  monitoringNamespace: monitoring
+  # This environment's VPC CIDR (terraform/environments/<env>/terraform.tfvars
+  # vpc_cidr) — set per-environment so egress to Postgres/AWS VPC endpoints
+  # is scoped to this VPC rather than left as unrestricted egress. Empty
+  # skips the rule entirely.
+  egressCidr: ""
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  path: /metrics
+
+configMap:
+  data:
+    APP_LOG_LEVEL: "INFO"
+
+# The application's non-secret runtime config (env vars prefixed APP_,
+# see application/sample-service/app/config.py) lives in configMap.data
+# above. Secret values (APP_DATABASE_URL, etc.) are never set directly in
+# any values file — they're synced from AWS Secrets Manager into a
+# Kubernetes Secret by External Secrets Operator; see externalSecret below.
+externalSecret:
+  enabled: true
+  refreshInterval: 1h
+  secretStoreRegion: us-east-1
+  # Maps a key in this chart's rendered ExternalSecret to the AWS Secrets
+  # Manager secret name (from `terraform output secret_names`) it's synced
+  # from. Set per-environment.
+  secrets: {}
+
+# Rendered only when explicitly turned on for a single, one-off `helm
+# upgrade` invocation by the Database Migration Pipeline
+# (gitlab/deploy/db-migration-pipeline.yml) — never on a normal application
+# deploy. See helm/sample-service/templates/job-migration.yaml.
+migrationJob:
+  enabled: false
+  runId: "manual"
+  command: ["alembic", "upgrade", "head"]
+
+cronJob:
+  enabled: true
+  schedule: "0 3 * * *" # 03:00 UTC daily
+  command: ["python", "-m", "app.jobs.cleanup_stale_items", "--older-than-days=90"]
+
+rbac:
+  create: true

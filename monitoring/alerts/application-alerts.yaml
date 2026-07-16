@@ -1,0 +1,81 @@
+# Application-level alerts for sample-service, using the SLO recording
+# rules from monitoring/recording-rules/slo-recording-rules.yaml. Routed by
+# severity/environment via monitoring/alerts/alertmanager-config.yaml.
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sample-service-application-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: sample-service.application
+      rules:
+        - alert: HighErrorRate
+          expr: ecp:http_error_ratio:rate5m > 0.05
+          for: 5m
+          labels:
+            severity: critical
+            service: sample-service
+          annotations:
+            summary: "sample-service error rate above 5% in {{ $labels.environment }}"
+            description: "5xx ratio has been {{ $value | humanizePercentage }} for 5m in {{ $labels.environment }}."
+            runbook_url: "https://gitlab.com/enterprise/enterprise-cicd-platform/-/blob/main/runbooks/incident-response.md"
+
+        - alert: ElevatedErrorRate
+          expr: ecp:http_error_ratio:rate5m > 0.01
+          for: 15m
+          labels:
+            severity: warning
+            service: sample-service
+          annotations:
+            summary: "sample-service error rate above 1% in {{ $labels.environment }}"
+            description: "5xx ratio has been {{ $value | humanizePercentage }} for 15m in {{ $labels.environment }}."
+
+        - alert: HighP99Latency
+          expr: ecp:http_request_duration_seconds:p99_5m > 1
+          for: 10m
+          labels:
+            severity: warning
+            service: sample-service
+          annotations:
+            summary: "sample-service p99 latency above 1s in {{ $labels.environment }}"
+            description: "p99 latency is {{ $value }}s for 10m in {{ $labels.environment }}."
+
+        - alert: PodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace=~"development|qa|uat|staging|production", pod=~"sample-service.*"}[15m]) > 3
+          for: 5m
+          labels:
+            severity: critical
+            service: sample-service
+          annotations:
+            summary: "sample-service pod {{ $labels.pod }} is crash-looping"
+            description: "{{ $labels.pod }} in {{ $labels.namespace }} restarted more than 3 times in 15m."
+
+        - alert: HPAMaxedOut
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{horizontalpodautoscaler="sample-service"}
+            >=
+            kube_horizontalpodautoscaler_spec_max_replicas{horizontalpodautoscaler="sample-service"}
+          for: 15m
+          labels:
+            severity: warning
+            service: sample-service
+          annotations:
+            summary: "sample-service HPA at max replicas in {{ $labels.namespace }}"
+            description: "Autoscaler has been pinned at its configured maximum for 15m — consider raising autoscaling.maxReplicas in the environment's values file."
+
+        - alert: PodDisruptionBudgetAtRisk
+          expr: |
+            kube_poddisruptionbudget_status_expected_pods{poddisruptionbudget="sample-service"}
+            -
+            kube_poddisruptionbudget_status_current_healthy{poddisruptionbudget="sample-service"} > 0
+          for: 10m
+          labels:
+            severity: warning
+            service: sample-service
+          annotations:
+            summary: "sample-service running below its PodDisruptionBudget in {{ $labels.namespace }}"

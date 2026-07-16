@@ -1,0 +1,51 @@
+{{- if eq .Values.deployment.strategy "blueGreen" }}
+{{- $root := . }}
+{{- range $slot := list "blue" "green" }}
+{{- $slotValues := index $root.Values.blueGreen $slot }}
+{{- $imageTag := $slotValues.imageTag | default $root.Values.image.tag }}
+{{- $isActive := eq $slot $root.Values.blueGreen.activeSlot }}
+{{- $replicas := $isActive | ternary $root.Values.deployment.replicaCount $root.Values.blueGreen.idleReplicaCount }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sample-service.fullname" $root }}-{{ $slot }}
+  labels:
+    {{- include "sample-service.labels" $root | nindent 4 }}
+    slot: {{ $slot }}
+  annotations:
+    # Purely informational — lets `kubectl get deploy -o wide` show which
+    # slot is currently live without cross-referencing the router Service.
+    enterprise-cicd-platform.io/active: {{ $isActive | quote }}
+spec:
+  replicas: {{ $replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 25%
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      {{- include "sample-service.selectorLabels" $root | nindent 6 }}
+      slot: {{ $slot }}
+  template:
+    metadata:
+      labels:
+        {{- include "sample-service.labels" $root | nindent 8 }}
+        slot: {{ $slot }}
+      {{- with $root.Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "sample-service.serviceAccountName" $root }}
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+      containers:
+        {{- include "sample-service.containers" (dict "root" $root "imageTag" $imageTag) | nindent 8 }}
+---
+{{- end }}
+{{- end }}

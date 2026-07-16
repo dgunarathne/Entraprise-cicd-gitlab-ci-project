@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sample-service.fullname" . }}
+  labels:
+    {{- include "sample-service.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "sample-service.selectorLabels" . | nindent 4 }}
+    {{- if eq .Values.deployment.strategy "blueGreen" }}
+    {{- /* The router: retargeted between slots by `helm upgrade --set
+    blueGreen.activeSlot=...`, never by editing this Service directly. */}}
+    slot: {{ .Values.blueGreen.activeSlot }}
+    {{- else if eq .Values.deployment.strategy "canary" }}
+    {{- /* Only the stable track is ever addressed by this Service's DNS
+    name — the canary track is reached exclusively through
+    ingress-canary.yaml's weighted routing, never directly. */}}
+    track: stable
+    {{- end }}

@@ -1,0 +1,26 @@
+# grafana/promtail — DaemonSet, one pod per node, tailing container logs
+# from the node's /var/log/pods and shipping them to Loki with Kubernetes
+# metadata (namespace, pod, container, and — critically — every label the
+# Helm chart sets, so a Loki query can filter by
+# `{app_kubernetes_io_instance="sample-service", environment="production"}`).
+
+config:
+  clients:
+    - url: http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push
+
+  snippets:
+    pipelineStages:
+      - cri: {}
+      - labeldrop:
+          - filename
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { cpu: 200m, memory: 128Mi }
+
+serviceMonitor:
+  enabled: true
+
+tolerations:
+  - effect: NoSchedule
+    operator: Exists

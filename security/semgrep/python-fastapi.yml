@@ -1,0 +1,77 @@
+rules:
+  - id: fastapi-debug-mode-enabled
+    languages: [python]
+    severity: ERROR
+    message: >-
+      FastAPI/Starlette debug mode must never be enabled outside local
+      development — it leaks stack traces (including local variable
+      values, which can include secrets read from environment/config) to
+      any client that triggers a 500.
+    patterns:
+      - pattern-either:
+          - pattern: FastAPI(..., debug=True, ...)
+          - pattern: $APP.debug = True
+    metadata:
+      category: security
+      owasp: "A05:2021 Security Misconfiguration"
+
+  - id: sqlalchemy-raw-sql-string-format
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Building SQL with an f-string/`.format()`/`%` instead of SQLAlchemy
+      bound parameters is a SQL injection risk. Use `text("... :param
+      ...")` with a parameters dict, or the ORM query builder.
+    patterns:
+      - pattern-either:
+          - pattern: $SESSION.execute(f"...")
+          - pattern: $SESSION.execute("...".format(...))
+          - pattern: $SESSION.execute("..." % ...)
+    metadata:
+      category: security
+      owasp: "A03:2021 Injection"
+
+  - id: fastapi-route-missing-return-type
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Route handler has no return type annotation. FastAPI uses it to
+      build response_model — an untyped handler returning an ORM object
+      directly can leak columns never intended for the API response (e.g.
+      a future password_hash column) with no schema enforcing otherwise.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              @router.get(...)
+              def $FUNC(...):
+                  ...
+          - pattern: |
+              @router.post(...)
+              def $FUNC(...):
+                  ...
+      - pattern-not: |
+          @router.get(...)
+          def $FUNC(...) -> $RET:
+              ...
+      - pattern-not: |
+          @router.post(...)
+          def $FUNC(...) -> $RET:
+              ...
+    metadata:
+      category: security
+
+  - id: pydantic-settings-secret-with-default
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A pydantic-settings field named like a secret (database_url,
+      api_key, password, token) should not carry a non-empty default —
+      forgetting to override it in an environment means a wrong/absent
+      config silently uses the default rather than failing to start.
+    patterns:
+      - pattern-regex: '(password|secret|api_key|token)\s*:\s*str\s*=\s*"[^"]+"'
+    paths:
+      include:
+        - "app/config.py"
+    metadata:
+      category: security

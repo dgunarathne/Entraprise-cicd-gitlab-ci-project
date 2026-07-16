@@ -1,0 +1,75 @@
+# Stages 7-9: Terraform Validate, Terraform Format, Terraform Plan.
+# Runs only when terraform/** changes (.rules-terraform-changes). Scoped to
+# whichever root(s) actually changed via TF_ROOTS, computed once and reused
+# by every job via a dotenv artifact — a change touching only
+# terraform/environments/dev never plans staging/prod.
+#
+# `terraform apply` for terraform/global and terraform/environments/<env>
+# is deliberately NOT in this file: apply is a deploy action, gated exactly
+# like an application Production deploy (see gitlab/deploy/), not something
+# that runs from the same job as a read-only plan.
+
+terraform:detect-changed-roots:
+  stage: validate
+  extends: [.rules-terraform-changes, .standard-retry]
+  image: alpine/git:2.45.2
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        base="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+      else
+        base="HEAD~1"
+      fi
+      changed_dirs=$(git diff --name-only "$base"...HEAD -- terraform/ \
+        | grep -E '^terraform/(global|bootstrap|environments/[a-z]+|modules/[a-z-]+)/' \
+        | awk -F/ '{ if ($2=="environments") print "terraform/environments/"$3; else print "terraform/"$2 }' \
+        | sort -u)
+      # A modules/* change potentially affects every root that consumes it —
+      # conservatively re-plan everything in that case rather than trying to
+      # trace module consumers.
+      if echo "$changed_dirs" | grep -q '^terraform/modules$\|^terraform$'; then
+        changed_dirs="terraform/global terraform/environments/dev terraform/environments/qa terraform/environments/uat terraform/environments/staging terraform/environments/prod"
+      fi
+      echo "TF_ROOTS=$(echo $changed_dirs | tr '\n' ' ')" >> roots.env
+      cat roots.env
+  artifacts:
+    reports:
+      dotenv: roots.env
+
+terraform:validate:
+  stage: validate
+  extends: [.rules-terraform-changes, .terraform-job, .standard-retry]
+  needs: ["terraform:detect-changed-roots"]
+  script:
+    - |
+      for root in $TF_ROOTS; do
+        echo "=== terraform validate: $root ==="
+        (cd "$root" && terraform init -backend=false -input=false && terraform validate)
+      done
+
+terraform:fmt-check:
+  stage: validate
+  extends: [.rules-terraform-changes, .terraform-job, .standard-retry]
+  script:
+    - terraform fmt -check -recursive -diff terraform/
+
+terraform:plan:
+  stage: validate
+  extends: [.rules-terraform-changes, .terraform-job, .aws-oidc-auth, .standard-retry]
+  needs: ["terraform:detect-changed-roots", "terraform:validate", "terraform:fmt-check"]
+  variables:
+    CI_ENVIRONMENT_NAME: "terraform-plan" # a read-only role, distinct from any deploy role — see terraform/global
+  script:
+    - |
+      for root in $TF_ROOTS; do
+        echo "=== terraform plan: $root ==="
+        (cd "$root" && terraform init -input=false && terraform plan -input=false -out=tfplan)
+      done
+  artifacts:
+    paths:
+      - "terraform/**/tfplan"
+    expire_in: 1 week
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - terraform/**/*

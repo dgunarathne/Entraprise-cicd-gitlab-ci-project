@@ -1,0 +1,60 @@
+# Helm Rollback: reverts chart, values, AND image together to a prior
+# Helm release revision as one unit — `helm rollback` — for when a bad
+# *chart or values* change (not just a bad image) needs undoing. This is
+# the same underlying mechanism manual-rollback.yml and
+# automatic-rollback.yml's dev/qa/uat jobs already use
+# (scripts/rollback-helm.sh); this file exists so "Helm Rollback" is
+# independently selectable via ROLLBACK_TYPE=helm from the same "Run
+# pipeline" form as image-rollback.yml, rather than only being reachable
+# as a side effect of manual-rollback.yml.
+
+.helm-rollback-job:
+  extends: [.rollback-job]
+  script:
+    - bash scripts/rollback-helm.sh "$NAMESPACE" "$RELEASE_NAME" "$ROLLBACK_REVISION"
+  allow_failure: false
+
+helm-rollback-dev:
+  stage: deploy-dev
+  extends: [.helm-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: dev, NAMESPACE: development }
+  environment: { name: development, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "dev" && $ROLLBACK_TYPE == "helm"'
+      when: manual
+
+helm-rollback-qa:
+  stage: deploy-qa
+  extends: [.helm-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: qa, NAMESPACE: qa }
+  environment: { name: qa, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "qa" && $ROLLBACK_TYPE == "helm"'
+      when: manual
+
+helm-rollback-uat:
+  stage: deploy-uat
+  extends: [.helm-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: uat, NAMESPACE: uat }
+  environment: { name: uat, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "uat" && $ROLLBACK_TYPE == "helm"'
+      when: manual
+
+helm-rollback-staging:
+  stage: deploy-staging
+  extends: [.helm-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: staging, NAMESPACE: staging }
+  environment: { name: staging, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "staging" && $ROLLBACK_TYPE == "helm"'
+      when: manual
+
+helm-rollback-prod:
+  stage: deploy-prod
+  extends: [.helm-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: prod, NAMESPACE: production }
+  environment: { name: production, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "prod" && $ROLLBACK_TYPE == "helm"'
+      when: manual

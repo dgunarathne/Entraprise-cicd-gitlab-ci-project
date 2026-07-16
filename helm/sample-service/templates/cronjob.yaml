@@ -1,0 +1,41 @@
+{{- if .Values.cronJob.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "sample-service.fullname" . }}-cleanup
+  labels:
+    {{- include "sample-service.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.cronJob.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "sample-service.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: cleanup-cronjob
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: {{ include "sample-service.serviceAccountName" . }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          containers:
+            - name: cleanup
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command:
+                {{- toYaml .Values.cronJob.command | nindent 16 }}
+              envFrom:
+                - configMapRef:
+                    name: {{ include "sample-service.fullname" . }}
+                - secretRef:
+                    name: {{ include "sample-service.fullname" . }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+{{- end }}

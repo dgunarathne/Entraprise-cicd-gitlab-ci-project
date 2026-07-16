@@ -1,0 +1,45 @@
+# Stage 13: License Scan. Fails the pipeline if any dependency (direct or
+# transitive) carries a license outside the platform's approved list —
+# copyleft licenses (GPL/AGPL family) are disallowed for a service that's
+# distributed as a container image, not just linked-against.
+
+license-scan:
+  stage: scan
+  extends: [.rules-app-changes, .python-job, .standard-retry]
+  script:
+    - pip install --quiet -r requirements.txt --root-user-action=ignore
+    - |
+      pip-licenses --format=json --with-urls --with-description > ../../licenses-report.json
+      python3 - <<'PYEOF'
+      import json, sys
+
+      ALLOWED = {
+          "MIT License", "MIT", "BSD License", "BSD-3-Clause", "BSD-2-Clause",
+          "Apache Software License", "Apache-2.0", "Apache 2.0",
+          "Python Software Foundation License", "ISC License (ISCL)", "ISC",
+          "The Unlicense (Unlicense)", "Mozilla Public License 2.0 (MPL 2.0)",
+      }
+      DISALLOWED_MARKERS = ("GPL", "AGPL", "SSPL")
+
+      with open("../../licenses-report.json") as f:
+          packages = json.load(f)
+
+      violations = [
+          p for p in packages
+          if any(marker in p["License"] for marker in DISALLOWED_MARKERS)
+          and p["License"] not in ALLOWED
+      ]
+
+      if violations:
+          print("License policy violations found:")
+          for v in violations:
+              print(f"  {v['Name']} {v['Version']}: {v['License']}")
+          sys.exit(1)
+
+      print(f"All {len(packages)} dependencies pass license policy.")
+      PYEOF
+  artifacts:
+    when: always
+    paths:
+      - licenses-report.json
+    expire_in: 1 year

@@ -1,0 +1,49 @@
+# UAT. Rolling deploys, but with a stricter maxUnavailable than QA/dev —
+# UAT sign-off sessions are business-facing (see
+# docs/branch-strategy.md#developer-workflow) and shouldn't see a dip in
+# available replicas mid-demo.
+
+environment: uat
+
+deployment:
+  strategy: rolling
+  replicaCount: 2
+  rolling:
+    maxUnavailable: 0
+    maxSurge: 1
+
+resources:
+  requests:
+    cpu: 150m
+    memory: 192Mi
+  limits:
+    cpu: 500m
+    memory: 384Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  host: sample-service.uat.enterprise-cicd-platform.example.com
+  tls:
+    enabled: true
+    secretName: sample-service-uat-tls
+
+networkPolicy:
+  egressCidr: "10.2.0.0/16" # terraform/environments/uat vpc_cidr
+
+externalSecret:
+  enabled: true
+  secrets:
+    APP_DATABASE_URL: enterprise-cicd-platform/uat/database-credentials
+    APP_THIRD_PARTY_API_KEY: enterprise-cicd-platform/uat/third-party-api-key
+
+cronJob:
+  enabled: true
+  schedule: "0 3 * * *"

@@ -1,0 +1,54 @@
+# Stage 11: SAST — three engines run in parallel, not as a fallback chain.
+# Semgrep and GitLab SAST catch different rule classes; SonarQube adds
+# cross-file/data-flow analysis and is also the code-quality gate (Stage
+# 15's coverage feeds into the same SonarQube Quality Gate).
+
+# GitLab's native SAST analyzer — included as GitLab's own managed template
+# rather than hand-rolled, since GitLab keeps the ruleset/analyzer images
+# updated independently of this repository.
+include:
+  - template: Security/SAST.gitlab-ci.yml
+
+semgrep-sast:
+  stage: scan
+  extends: [.rules-app-changes, .standard-retry]
+  image: semgrep/semgrep:1.99.0
+  script:
+    - |
+      semgrep scan \
+        --config=security/semgrep/python-fastapi.yml \
+        --config=security/semgrep/secrets-and-crypto.yml \
+        --config="p/owasp-top-ten" \
+        --sarif --output=semgrep-report.sarif \
+        --error \
+        application/sample-service
+  artifacts:
+    when: always
+    reports:
+      sast: application/sample-service/semgrep-report.sarif
+    expire_in: 30 days
+
+# Overrides the job GitLab's SAST template above defines: restricted to the
+# application directory (SAST_EXCLUDED_PATHS) so Terraform/Helm aren't
+# double-scanned here — they have their own dedicated scanners in this
+# folder — and scoped to the same branches as every other app-change job.
+sast:
+  variables:
+    SAST_EXCLUDED_PATHS: "terraform, helm, .git, node_modules"
+  rules:
+    - !reference [.rules-app-changes, rules]
+
+sonarqube-scan:
+  stage: scan
+  extends: [.standard-retry]
+  needs:
+    - job: unit-tests
+      artifacts: true
+  image: sonarsource/sonar-scanner-cli:11.1
+  variables:
+    GIT_DEPTH: 0
+  rules:
+    - !reference [.rules-app-changes, rules]
+  script:
+    - cd application/sample-service
+    - sonar-scanner -Dsonar.qualitygate.wait=true

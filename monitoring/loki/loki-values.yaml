@@ -1,0 +1,63 @@
+# grafana/loki, single-binary deployment mode — sufficient log volume for
+# a reference platform without operating Loki's full microservices
+# topology. Object storage backend is S3 (the same account/region every
+# environment's VPC endpoints already reach privately — see
+# terraform/modules/vpc's `s3` gateway endpoint).
+
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: s3
+    s3:
+      region: us-east-1
+      bucketnames: enterprise-cicd-platform-loki-chunks
+      s3ForcePathStyle: false
+    bucketNames:
+      chunks: enterprise-cicd-platform-loki-chunks
+      ruler: enterprise-cicd-platform-loki-ruler
+      admin: enterprise-cicd-platform-loki-admin
+  schemaConfig:
+    configs:
+      - from: "2024-01-01"
+        store: tsdb
+        object_store: s3
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  limits_config:
+    retention_period: 720h # 30 days
+    ingestion_rate_mb: 16
+    ingestion_burst_size_mb: 32
+
+singleBinary:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: 1000m, memory: 1Gi }
+  persistence:
+    enabled: true
+    storageClass: gp3
+    size: 50Gi
+
+serviceAccount:
+  create: true
+  name: loki
+  annotations:
+    # IRSA role granting S3 access to the buckets above — provisioned the
+    # same way as every other IRSA binding (terraform/modules/iam-irsa),
+    # added to terraform/environments/<env> when Loki is first bootstrapped
+    # in that environment.
+    eks.amazonaws.com/role-arn: "" # set via --set at bootstrap time
+
+monitoring:
+  serviceMonitor:
+    enabled: true
+  selfMonitoring:
+    enabled: false # avoid Loki depending on its own Grafana Agent Operator install
+  lokiCanary:
+    enabled: true

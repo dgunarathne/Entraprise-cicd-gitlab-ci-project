@@ -1,0 +1,80 @@
+# Alerts on the DORA recording rules themselves
+# (monitoring/recording-rules/dora-recording-rules.yaml) — these fire on
+# *trend* degradation (the engineering process getting worse), not on any
+# single event, which is why every threshold here is deliberately
+# generous and every `for:` window is long. See docs/dora-metrics.md for
+# what "Elite/High/Medium/Low" performer bands these thresholds are based on.
+#
+# Uses a genuine YAML anchor + merge key (&dora_alert_labels / <<: *dora_alert_labels)
+# for the `team:` label every rule below shares — this is a plain
+# Kubernetes manifest parsed as one YAML document by kubectl/kube-apiserver,
+# so anchors work exactly as YAML defines them. Contrast this with
+# gitlab/templates/base.yml's job templates, which deliberately use
+# `extends:`/`!reference` instead: those are consumed via `include:` across
+# separate files, and YAML anchors do not survive that (GitLab's own docs
+# recommend `!reference` for precisely this reason) — the right tool
+# differs by whether the reuse is same-file data (anchors) or cross-file
+# job composition (extends/reference).
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: enterprise-cicd-platform-dora-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: enterprise-cicd-platform.dora
+      rules:
+        - alert: DeploymentFrequencyDropped
+          expr: |
+            ecp:dora_deployment_frequency:count_7d{environment="prod"} < 1
+          for: 6h
+          labels: &dora_alert_labels
+            severity: warning
+            team: platform-engineering
+          annotations:
+            summary: "No Production deployments in 7 days"
+            description: "Production deployment frequency has dropped to zero over a rolling 7-day window. If intentional (feature freeze, holiday code-freeze) this is expected — otherwise investigate why release/* branches aren't reaching Production."
+
+        - alert: ChangeFailureRateHigh
+          expr: |
+            ecp:dora_change_failure_rate:ratio_30d > 0.15
+          for: 1h
+          labels:
+            <<: *dora_alert_labels
+          annotations:
+            summary: "Production change failure rate above 15% (30d)"
+            description: "{{ $value | humanizePercentage }} of Production deployments in the last 30 days failed or required rollback — above the 'High performer' DORA band (0-15%). See docs/dora-metrics.md."
+
+        - alert: ChangeFailureRateCritical
+          expr: |
+            ecp:dora_change_failure_rate:ratio_30d > 0.30
+          for: 1h
+          labels:
+            <<: *dora_alert_labels
+            severity: critical
+          annotations:
+            summary: "Production change failure rate above 30% (30d)"
+            description: "{{ $value | humanizePercentage }} of Production deployments in the last 30 days failed or required rollback — 'Low performer' DORA band. Escalate: recent releases may share a common untested code path."
+
+        - alert: LeadTimeRegressed
+          expr: |
+            ecp:dora_lead_time_seconds:p90_7d{environment="prod"} > 7 * 86400
+          for: 6h
+          labels:
+            <<: *dora_alert_labels
+          annotations:
+            summary: "p90 lead time for changes above 7 days"
+            description: "90% of commits are taking longer than a week to reach Production — check for a stuck release/* branch, a broken pipeline stage, or an approval bottleneck."
+
+        - alert: MTTRRegressed
+          expr: |
+            ecp:dora_mttr_seconds:avg_90d{environment="prod"} > 3600
+          for: 15m
+          labels:
+            <<: *dora_alert_labels
+          annotations:
+            summary: "Mean Time To Recovery above 1 hour (90d average)"
+            description: "Average incident resolution time has climbed above the 'Elite performer' 1-hour DORA band — review runbooks/incident-response.md for gaps."

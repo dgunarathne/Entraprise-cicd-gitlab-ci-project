@@ -1,0 +1,78 @@
+# Database Rollback. Deliberately the most gated rollback type: a schema
+# down-migration can lose data an up-migration's forward columns already
+# captured, in a way `helm rollback`/image rollback never can (those only
+# ever touch running code, never persisted state). Requires
+# CONFIRM_DATA_LOSS=yes in addition to the usual ROLLBACK_ENVIRONMENT, and
+# is never wired into automatic-rollback.yml — a schema rollback is a
+# judgment call, not a health-check-triggered reflex.
+#
+# Runs helm/sample-service/templates/job-migration.yaml with
+# migrationJob.command overridden to `alembic downgrade -1`, the exact
+# inverse of gitlab/deploy/db-migration-pipeline.yml's `alembic upgrade
+# head`.
+
+.database-rollback-job:
+  extends: [.rollback-job]
+  script:
+    - |
+      if [ "$CONFIRM_DATA_LOSS" != "yes" ]; then
+        echo "Refusing to run: set CONFIRM_DATA_LOSS=yes on the pipeline run to proceed."
+        echo "A schema downgrade can discard data written to columns the down-migration drops."
+        exit 1
+      fi
+    - |
+      helm upgrade --install "$RELEASE_NAME" "$HELM_CHART_REF" --version "$HELM_CHART_VERSION" \
+        --namespace "$NAMESPACE" \
+        --reuse-values \
+        --set migrationJob.enabled=true \
+        --set migrationJob.runId="rollback-${CI_PIPELINE_ID}" \
+        --set-json 'migrationJob.command=["alembic","downgrade","-1"]' \
+        --wait --timeout 5m
+    - kubectl wait --for=condition=complete --timeout=300s "job/${RELEASE_NAME}-migrate-rollback-${CI_PIPELINE_ID}" -n "$NAMESPACE"
+    - kubectl logs "job/${RELEASE_NAME}-migrate-rollback-${CI_PIPELINE_ID}" -n "$NAMESPACE"
+  allow_failure: false
+
+database-rollback-dev:
+  stage: deploy-dev
+  extends: [.database-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: dev, NAMESPACE: development }
+  environment: { name: development, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "dev" && $ROLLBACK_TYPE == "database"'
+      when: manual
+
+database-rollback-qa:
+  stage: deploy-qa
+  extends: [.database-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: qa, NAMESPACE: qa }
+  environment: { name: qa, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "qa" && $ROLLBACK_TYPE == "database"'
+      when: manual
+
+database-rollback-uat:
+  stage: deploy-uat
+  extends: [.database-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: uat, NAMESPACE: uat }
+  environment: { name: uat, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "uat" && $ROLLBACK_TYPE == "database"'
+      when: manual
+
+database-rollback-staging:
+  stage: deploy-staging
+  extends: [.database-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: staging, NAMESPACE: staging }
+  environment: { name: staging, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "staging" && $ROLLBACK_TYPE == "database"'
+      when: manual
+
+database-rollback-prod:
+  stage: deploy-prod
+  extends: [.database-rollback-job]
+  variables: { CI_ENVIRONMENT_NAME: prod, NAMESPACE: production }
+  environment: { name: production, action: access }
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $ROLLBACK_ENVIRONMENT == "prod" && $ROLLBACK_TYPE == "database"'
+      when: manual

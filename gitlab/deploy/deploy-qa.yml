@@ -1,0 +1,47 @@
+# Stages 28-29: QA Deployment, Regression Tests. Auto-triggered once
+# Development's full verification chain (smoke + integration + performance
+# + DAST) has passed — QA never deploys a build Development hasn't already
+# proven healthy.
+
+deploy-qa:
+  stage: deploy-qa
+  extends: [.deploy-job]
+  needs:
+    - job: docker-build-push
+      artifacts: true
+    - job: helm-package-push
+      artifacts: true
+    - job: integration-test-dev
+    - job: performance-smoke-dev
+    - job: dast-zap-baseline
+  variables:
+    CI_ENVIRONMENT_NAME: qa
+    NAMESPACE: qa
+  script:
+    - bash scripts/deploy-rolling.sh "$NAMESPACE" "$RELEASE_NAME" "qa"
+  environment:
+    name: qa
+    url: https://sample-service.qa.enterprise-cicd-platform.example.com
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+regression-test-qa:
+  stage: verify-qa
+  extends: [.rules-app-changes, .standard-retry]
+  needs: ["deploy-qa"]
+  image: python:3.12-slim
+  variables:
+    TARGET_URL: https://sample-service.qa.enterprise-cicd-platform.example.com
+  script:
+    - pip install --quiet requests pytest --root-user-action=ignore
+    - python3 scripts/smoke-test.py "$TARGET_URL"
+    - pytest scripts/integration_tests scripts/regression_tests --target-url="$TARGET_URL" --junitxml=regression-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: regression-report.xml
+  environment:
+    name: qa
+    action: access
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'

@@ -1,0 +1,92 @@
+# Stages 1-6: Repository Checkout, Branch Validation, Commit Message
+# Validation, YAML Validation, Dockerfile Lint, Helm Lint. Fast, cheap
+# checks that fail a pipeline in seconds rather than minutes — deliberately
+# the first jobs to run.
+
+repository-info:
+  stage: validate
+  extends: [.rules-every-pipeline, .standard-retry]
+  image: alpine/git:2.45.2
+  script:
+    - echo "Branch:$CI_COMMIT_REF_NAME  SHA:$CI_COMMIT_SHORT_SHA  Author:$GITLAB_USER_LOGIN"
+    - git log -1 --format='%H %s'
+
+branch-name-validation:
+  stage: validate
+  extends: [.rules-every-pipeline, .standard-retry]
+  image: alpine:3.20
+  script:
+    - |
+      branch="$CI_COMMIT_REF_NAME"
+      pattern='^(feature|bugfix|hotfix)\/[A-Z]+-[0-9]+-[a-z0-9-]+$|^release\/[0-9]+\.[0-9]+$|^(develop|main)$'
+      if ! echo "$branch" | grep -qE "$pattern"; then
+        echo "Branch name '$branch' does not match '$pattern' — see docs/branch-strategy.md"
+        exit 1
+      fi
+      echo "Branch name OK: $branch"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH =~ /^(feature|bugfix|hotfix)\//'
+
+commit-message-validation:
+  stage: validate
+  extends: [.rules-every-pipeline, .standard-retry]
+  image: node:22-alpine
+  before_script:
+    - npm install --no-save --silent @commitlint/cli@19 @commitlint/config-conventional@19
+    - |
+      cat > commitlint.config.cjs <<'EOF'
+      module.exports = {
+        extends: ['@commitlint/config-conventional'],
+        rules: {
+          'header-max-length': [2, 'always', 100],
+        },
+      };
+      EOF
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        npx commitlint --config commitlint.config.cjs \
+          --from "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" --to "HEAD"
+      else
+        git log -1 --format=%B | npx commitlint --config commitlint.config.cjs
+      fi
+
+yaml-validation:
+  stage: validate
+  extends: [.rules-every-pipeline, .standard-retry]
+  image: python:3.12-slim
+  before_script:
+    - pip install --quiet yamllint==1.35.1 --root-user-action=ignore
+  script:
+    - |
+      cat > .yamllint.yml <<'EOF'
+      extends: default
+      rules:
+        line-length: disable
+        document-start: disable
+        truthy:
+          allowed-values: ["true", "false", "on", "off"]
+        comments:
+          min-spaces-from-content: 1
+      EOF
+    - yamllint -c .yamllint.yml gitlab/ helm/ monitoring/ security/ .gitlab-ci.yml
+
+dockerfile-lint:
+  stage: validate
+  extends: [.rules-app-changes, .standard-retry]
+  image: hadolint/hadolint:2.12.0-alpine
+  script:
+    - hadolint application/sample-service/Dockerfile
+
+helm-lint:
+  stage: validate
+  extends: [.rules-app-changes, .helm-job, .standard-retry]
+  script:
+    - |
+      for env in feature dev qa uat staging prod; do
+        echo "=== helm lint: $env ==="
+        helm lint helm/sample-service --strict -f "helm/sample-service/values-${env}.yaml" \
+          --set image.repository=placeholder --set image.tag=placeholder \
+          --set externalSecret.irsaRoleArn=arn:aws:iam::000000000000:role/placeholder
+      done

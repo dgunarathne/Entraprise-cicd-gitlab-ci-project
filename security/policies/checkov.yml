@@ -1,0 +1,17 @@
+# Checkov configuration, shared by gitlab/security/iac-scan.yml's
+# checkov-terraform and checkov-helm-rendered jobs.
+
+quiet: true
+compact: true
+download-external-modules: false
+
+# Checks explicitly skipped, each with a reason — never skip a check
+# without one. Re-review this list whenever Checkov's ruleset updates
+# (a "skip" that was correct for a check's old behavior may not be once
+# the check itself changes).
+skip-check:
+  - "CKV_AWS_144" # S3 cross-region replication: out of scope for a reference platform's state/log buckets; each environment is single-region by design (see terraform/README.md).
+  - "CKV_AWS_18"  # S3 access logging on the state bucket itself: would create a logging loop (the log bucket logging to itself) without a second dedicated log-archive bucket, which is a real production addition but out of scope here.
+  - "CKV_K8S_43"  # Image digest pinning: this platform pins by immutable tag (see docs/branch-strategy.md#tag-strategy), which the ECR repository policy (IMAGE_TAG_MUTABILITY=IMMUTABLE) makes equivalent in practice — a tag can never be repointed to a different digest.
+
+output: "json"

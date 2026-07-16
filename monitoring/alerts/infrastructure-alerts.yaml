@@ -1,0 +1,63 @@
+# Cluster/node/infrastructure alerts. defaultRules in
+# monitoring/prometheus/kube-prometheus-stack-values.yaml already installs
+# the standard kube-prometheus-stack alert set (node down, disk pressure,
+# API server latency, etc.) — this file adds only the platform-specific
+# alerts those defaults can't know about.
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: enterprise-cicd-platform-infrastructure-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: enterprise-cicd-platform.infrastructure
+      rules:
+        - alert: PodsUnschedulable
+          expr: |
+            sum(kube_pod_status_unschedulable{namespace=~"development|qa|uat|staging|production"}) by (namespace) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pods unschedulable in {{ $labels.namespace }} for 15m"
+            description: "Likely a node group at its Terraform-configured max_size (terraform/environments/<env>/terraform.tfvars) — check `kubectl get nodes` capacity and whether the autoscaler is blocked rather than just slow."
+
+        - alert: ExternalSecretSyncFailing
+          expr: |
+            increase(externalsecret_sync_calls_error[15m]) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "External Secrets Operator failing to sync in {{ $labels.namespace }}"
+            description: "ExternalSecret {{ $labels.name }} has failed to sync for 5m — AWS Secrets Manager reads are failing (IRSA trust, secret ARN, or Secrets Manager itself). Application Secrets will go stale."
+
+        - alert: CertificateExpiringSoon
+          expr: |
+            certmanager_certificate_expiration_timestamp_seconds - time() < 14 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "TLS certificate {{ $labels.name }} in {{ $labels.namespace }} expires within 14 days"
+
+        - alert: VaultSealed
+          expr: vault_core_unsealed == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Vault is sealed in {{ $labels.namespace }}"
+            description: "Vault will refuse all secret operations until unsealed — see runbooks/incident-response.md#vault-sealed."
+
+        - alert: OtelCollectorDroppingSpans
+          expr: |
+            increase(otelcol_exporter_send_failed_spans[15m]) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "OpenTelemetry Collector failing to export spans to Tempo"

@@ -1,0 +1,39 @@
+# SLO recording rules for sample-service — precomputes the error/latency
+# ratios monitoring/alerts/application-alerts.yaml's burn-rate alerts fire
+# on, and what monitoring/dashboards/application-overview.json graphs.
+# Metrics source: prometheus-fastapi-instrumentator's `http_requests_total`
+# / `http_request_duration_seconds` (see application/sample-service/app/main.py),
+# scraped via each namespace's ServiceMonitor
+# (helm/sample-service/templates/servicemonitor.yaml).
+
+groups:
+  - name: sample-service-slo
+    interval: 1m
+    rules:
+      - record: ecp:http_requests:rate5m
+        expr: |
+          sum(rate(http_requests_total{job="sample-service"}[5m])) by (environment, status_code)
+
+      - record: ecp:http_error_ratio:rate5m
+        expr: |
+          sum(rate(http_requests_total{job="sample-service", status_code=~"5.."}[5m])) by (environment)
+          /
+          sum(rate(http_requests_total{job="sample-service"}[5m])) by (environment)
+
+      - record: ecp:http_error_ratio:rate1h
+        expr: |
+          sum(rate(http_requests_total{job="sample-service", status_code=~"5.."}[1h])) by (environment)
+          /
+          sum(rate(http_requests_total{job="sample-service"}[1h])) by (environment)
+
+      - record: ecp:http_request_duration_seconds:p50_5m
+        expr: |
+          histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{job="sample-service"}[5m])) by (environment, le))
+
+      - record: ecp:http_request_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="sample-service"}[5m])) by (environment, le))
+
+      - record: ecp:http_request_duration_seconds:p99_5m
+        expr: |
+          histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{job="sample-service"}[5m])) by (environment, le))

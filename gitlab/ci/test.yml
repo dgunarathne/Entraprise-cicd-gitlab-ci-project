@@ -1,0 +1,21 @@
+# Stages 14-15: Unit Tests, Code Coverage.
+
+unit-tests:
+  stage: test
+  extends: [.rules-app-changes, .python-job, .standard-retry]
+  script:
+    - ruff check app tests
+    - mypy app
+    - bandit -r app -q
+    - pytest --cov=app --cov-report=term-missing --cov-report=xml:coverage.xml --junitxml=junit.xml
+  coverage: '/Total coverage: (\d+\.\d+)%/'
+  artifacts:
+    when: always
+    reports:
+      junit: application/sample-service/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: application/sample-service/coverage.xml
+    paths:
+      - application/sample-service/coverage.xml
+    expire_in: 30 days
